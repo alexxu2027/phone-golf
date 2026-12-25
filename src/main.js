@@ -5,6 +5,7 @@ import { newRound, recordShot, standings, playShot, suggestClub, powerNeeded, fo
 import { newCourseRound, planShot, takeShot, leaderboard, formatToPar, scoreName } from './course.js';
 import { load, save, newPlayer, forGame, PLAYER_COLORS } from './players.js';
 import { Scene } from './render.js';
+import { makeMap, drawMap } from './map.js';
 import { ThumbSwing, TOP } from './thumb.js';
 import * as sound from './sound.js';
 import { strikeQuality } from './coach.js';
@@ -218,19 +219,20 @@ function windArrow(wind) {
   return box;
 }
 
-function hud() {
+/** map: the overhead map, while aiming. */
+function hud(map = null) {
   const { hole } = shotView, player = round.players[round.turn];
   const several = round.players.length > 1;
   const [number, unit] = formatLeft(Math.hypot(hole.pin.x, hole.pin.y)).split(' ');
-  const map = round.holes[round.hole];
+  const { par } = round.holes[round.hole];
   return el('div.hud', {},
     el('div', {},
       el('div.who', {}, round.course
-        ? `${several ? `${player.name}, hole` : 'Hole'} ${round.hole + 1}, par ${map.par}`
+        ? `${several ? `${player.name}, hole` : 'Hole'} ${round.hole + 1}, par ${par}`
         : `${several ? `${player.name}, shot` : 'Shot'} ${round.hole + 1} of ${round.holes.length}`),
       el('div.yards', {}, number, el('small', {}, unit)),
       round.course && el('div.who', {}, `${LIE_NAMES[round.lie]}, stroke ${round.strokes + 1}`)),
-    putting() ? null : windArrow(hole.wind));
+    putting() ? null : el('div.side', {}, windArrow(hole.wind), map));
 }
 
 const LIE_NAMES = { tee: 'Tee', fairway: 'Fairway', rough: 'Rough', bunker: 'Sand', green: 'Green', fringe: 'Fringe', water: 'Water' };
@@ -251,7 +253,8 @@ function aimScreen() {
   const name = el('strong'), info = el('span');
   const longer = el('button.plain', { type: 'button', 'aria-label': 'Longer club', onclick: () => pick(-1) }, '‹');
   const shorter = el('button.plain', { type: 'button', 'aria-label': 'Shorter club', onclick: () => pick(1) }, '›');
-  let reach = 0;
+  const map = makeMap();
+  let reach = 0, drawn = '';
 
   function pick(step) {
     const i = Math.max(0, Math.min(clubs.length - 1, clubs.indexOf(shotView.club) + step));
@@ -268,16 +271,21 @@ function aimScreen() {
     }
     longer.disabled = i === 0;
     shorter.disabled = i === clubs.length - 1;
+    map.hidden = putting();
   }
 
-  show(hud(), el('div.gap'),
+  show(hud(map), el('div.gap'),
     el('div.tray', {},
       el('div.club', {}, longer, el('div', { 'aria-live': 'polite' }, name, info), shorter),
       el('button.big', { type: 'button', onclick: () => { stopAiming(); sound.unlock(); if (round.mode === 'phone') phoneScreen(); else thumbScreen(); } }, putting() ? 'Putt' : 'Swing'),
       el('p.hint', {}, putting() ? 'Drag to aim. The dashes drift downhill.' : 'Drag across the hole to aim.')));
   pick(0);
   const marks = marksOnHole();
-  frame = () => scene.draw({ camera: cameraBehind(shotView.aim), ball: { x: 0, y: 0, z: 0 }, aim: { angle: shotView.aim, reach }, marks, putting: putting() });
+  frame = () => {
+    const aim = { angle: shotView.aim, reach };
+    scene.draw({ camera: cameraBehind(shotView.aim), ball: { x: 0, y: 0, z: 0 }, aim, marks, putting: putting() });
+    if (!map.hidden && drawn !== `${aim.angle} ${reach}`) { drawMap(map, hole, aim); drawn = `${aim.angle} ${reach}`; }
+  };
   startAiming();
 }
 

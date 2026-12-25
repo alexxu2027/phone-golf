@@ -11,17 +11,17 @@ export const GIMME = 0.75; // metres: anything this close is picked up for one m
 // Yards. line runs from tee to green; fairway is the stretch of it (start, end) that is mown.
 const HOLES = [
   {
-    name: 'First Light', par: 4, line: [[0, 0], [0, 120], [6, 215], [34, 345]], fairway: [95, 315], half: 17,
+    name: 'First Light', theme: 'morning', par: 4, line: [[0, 0], [0, 120], [6, 215], [34, 345]], fairway: [95, 315], half: 17,
     green: { rx: 14, ry: 12, turn: 0.3 }, bunkers: [[-26, 218, 9, 5, 0.6], [17, 338, 6, 4, 1], [48, 352, 5, 4, -0.6]],
     slope: [0.006, 0.018], pin: [-0.25, 0.3],
   },
   {
-    name: 'Heron Pond', par: 3, line: [[0, 0], [0, 148]], fairway: null, half: 0,
+    name: 'Heron Pond', theme: 'mist', par: 3, line: [[0, 0], [0, 148]], fairway: null, half: 0,
     green: { rx: 15, ry: 11, turn: -0.2 }, bunkers: [[-17, 158, 6, 4, 0.9]], water: [3, 116, 27, 13, 0.08],
     slope: [-0.014, 0.012], pin: [0.35, -0.1],
   },
   {
-    name: 'The Long Way Home', par: 5, line: [[0, 0], [-4, 130], [-14, 235], [14, 350], [40, 468]], fairway: [100, 435], half: 18,
+    name: 'The Long Way Home', theme: 'evening', par: 5, line: [[0, 0], [-4, 130], [-14, 235], [14, 350], [40, 468]], fairway: [100, 435], half: 18,
     green: { rx: 13, ry: 14, turn: 0 }, bunkers: [[12, 245, 9, 5, 1.2], [23, 462, 6, 4, 1.4], [57, 474, 5, 4, 1.6]], water: [48, 372, 17, 26, -0.2],
     slope: [0.015, -0.01], pin: [0.1, 0.35],
   },
@@ -64,7 +64,7 @@ function buildHole(plan, seed, size, windLevel) {
   const top = { calm: 3, breezy: 12, windy: 22 }[windLevel] ?? 12;
   const mph = Math.round(r() * top), angle = between(r, 0, Math.PI * 2);
   const hole = {
-    seed, name: plan.name, par: plan.par, length: along.at(-1), line, green, pin,
+    seed, theme: plan.theme, name: plan.name, par: plan.par, length: along.at(-1), line, green, pin,
     tee: { x: 0, y: 0 }, fairway: mown ? { line: mown, half: plan.half * YARD } : null,
     bunkers: plan.bunkers.map(blob), water: plan.water ? blob(plan.water) : null,
     slope: { x: plan.slope[0], y: plan.slope[1] },
@@ -98,7 +98,7 @@ export function viewFrom(hole, ball, target, lie) {
   const blob = (e) => ({ ...point(e), turn: e.turn + turnBy });
   const wind = spin(hole.wind);
   return {
-    seed: hole.seed, distance: away, lie,
+    seed: hole.seed, theme: hole.theme, distance: away, lie,
     green: blob(hole.green), pin: point(hole.pin), bunkers: hole.bunkers.map(blob), water: hole.water && blob(hole.water),
     tee: point(hole.tee), trees: hole.trees.map(point),
     fairway: hole.fairway && { line: hole.fairway.line.map(point), half: hole.fairway.half },

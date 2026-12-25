@@ -17,6 +17,8 @@ Run it on this computer with `npm start`, then open http://localhost:5173. Run t
 | `src/fake-swing.js` | Made-up swings with known answers, for tests and trying the game on a computer |
 | `src/phone.js` | Safety note, locked swing screen, swing test |
 | `src/render.js` | Draws the hole |
+| `src/themes.js` | Light, land and tree colors for each hole |
+| `src/map.js` | The small overhead map |
 | `src/players.js` | Player profiles, saved in the browser |
 | `src/main.js` | Screens |
 

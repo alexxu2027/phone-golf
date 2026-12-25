@@ -115,3 +115,5 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--pencil); f
 .seg button { padding: 4px 6px; line-height: 1.2; }
 .hud { text-shadow: 0 0 10px #f3dfbf, 0 0 10px #f3dfbf, 0 0 3px #f3dfbf; }
 .hud svg { filter: drop-shadow(0 0 5px #f3dfbf); }
+.side { display: grid; justify-items: center; gap: 10px; }
+.map { width: 84px; height: 132px; border-radius: 12px; border: 2px solid var(--paper); box-shadow: 0 2px 8px rgba(18,38,31,.3); pointer-events: none !important; }
