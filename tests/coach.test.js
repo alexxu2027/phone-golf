@@ -25,7 +25,8 @@ test('names the fault that was put in', () => {
   assert.equal(tell({ face: 0.6 }).cause, 'good');
   const open = tell({ face: 6 });
   assert.equal(open.cause, 'face');
-  assert.match(open.text, /6° open, which sent it \d+ (ft|yd) right/);
+  assert.match(open.text, /6° open, which sent it into the rough on the right/);
+  assert.match(tell({ face: 3 }).text, /3° open, which sent it \d+ ft right/);
   assert.match(tell({ face: -6 }).text, /closed.* left/);
   assert.match(tell({ face: 6 }, { who: { ...player, hand: 'left' } }).text, /closed.* right/);
   assert.equal(tell({ path: 7 }).cause, 'path');

@@ -35,6 +35,10 @@ The settings were chosen on the wrist data, so those results flatter the reader.
 - Path is noisier than face. It depends on which way the phone leans at address, which varied by up to 8 degrees between swings while the golfer's real direction varied by 2 to 4.
 - Hand-held putts are less certain than the results below suggest. Only 3 of the 5 motion capture putts are read.
 
+## Soft chips
+
+Made-up swings below about 15% power were missed with the full-swing settings. Lowering the limits for every shot read 2 to 5 waggles in the wrist data as swings, so the lower limits (`CHIP_SETTINGS`) only apply when the game asks for under 40%. They have only been tested on made-up swings.
+
 ## Putting
 
 Putts use their own settings, chosen on the 23 real putts, so these results flatter the reader too.

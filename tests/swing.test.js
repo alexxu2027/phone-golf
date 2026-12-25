@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SwingReader, addressFrame, learnNormal, toShot, toPutt, PUTT_SETTINGS } from '../src/swing.js';
+import { SwingReader, addressFrame, learnNormal, toShot, toPutt, PUTT_SETTINGS, CHIP_SETTINGS } from '../src/swing.js';
 import { advance } from '../src/quat.js';
 import { fakeSwing, trueAnswer } from '../src/fake-swing.js';
 
@@ -129,6 +129,17 @@ test('putts of every length are read, and longer strokes roll further', () => {
     assert.ok(speed > last, String(turn));
     last = speed;
   }
+});
+
+test('soft chips are read when one is asked for, and shaky hands are not', () => {
+  for (const power of [0.08, 0.12, 0.2, 0.35]) for (const hand of ['right', 'left']) for (let seed = 0; seed < 10; seed++) {
+    const reader = new SwingReader({ hand, settings: CHIP_SETTINGS });
+    let swing = null;
+    for (const x of fakeSwing({ hand, length: 190 * Math.sqrt(power), down: 0.27 / Math.sqrt(power), noise: 0.1, seed })) swing ??= reader.process(x)?.swing ?? null;
+    assert.ok(swing && Math.abs(swing.face) < 3, `${power} ${hand} ${seed}`);
+  }
+  const reader = new SwingReader({ settings: CHIP_SETTINGS });
+  for (const x of fakeSwing({ length: 0.5, roll: 0, noise: 0.4 })) assert.ok(!reader.process(x)?.swing);
 });
 
 test('the swing arc starts at the ball, comes back to it, and joins up', () => {

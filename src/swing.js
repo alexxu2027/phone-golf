@@ -26,6 +26,11 @@ export const SETTINGS = {
   gap: 0.08, // a hole in the data longer than this makes the swing unreliable
 };
 
+// When the game asks for a soft chip it listens for smaller swings. Used all the time, these would take
+// some waggles for swings.
+export const CHIP_SETTINGS = { minImpactSpeed: 1.2, minBackswing: 12, waggleReturn: 8, startAngle: 8 };
+export const CHIP_POWER = 0.4;
+
 // Putts are far smaller and slower. Chosen using 23 real putts from a sensor on the putter shaft.
 export const PUTT_SETTINGS = {
   stillSpeed: 0.2, holdTime: 0.35, startSpeed: 0.3, startAngle: 1, minBackswing: 2.5, minImpactSpeed: 0.35,

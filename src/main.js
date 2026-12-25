@@ -13,7 +13,7 @@ import * as sound from './sound.js';
 import { strikeQuality, explain, formatLeft, repeatability } from './coach.js';
 import { el, segmented } from './dom.js';
 import { Motion } from './motion.js';
-import { learnNormal, toShot, toPutt, WARMUPS, PUTT_SETTINGS, PUTT_PACE } from './swing.js';
+import { learnNormal, toShot, toPutt, WARMUPS, PUTT_SETTINGS, PUTT_PACE, CHIP_SETTINGS, CHIP_POWER } from './swing.js';
 import { phoneSwing, beforeYouSwing, swingLab, swingArc, keepAwake, randomFake } from './phone.js';
 
 const ui = document.getElementById('ui');
@@ -453,7 +453,8 @@ function phoneScreen() {
     ...common,
     title: clubById(shotView.club).name,
     detail: shotView.need ? `Swing about ${Math.round(shotView.need * 100)}%.` : 'Give it everything.',
-    sample: () => randomFake(player.hand, Math.max(0.3, Math.min(1, shotView.need || 1))),
+    settings: shotView.need && shotView.need < CHIP_POWER ? CHIP_SETTINGS : {},
+    sample: () => randomFake(player.hand, Math.max(0.1, Math.min(1, shotView.need || 1))),
     waitForRaise: true,
     onmeasured: (swing) => ringFor(toShot(swing, player.swing, state.forgiveness)),
     onswing: (swing) => { round.sample ||= swing.fake; flyShot(toShot(swing, player.swing, state.forgiveness)); },

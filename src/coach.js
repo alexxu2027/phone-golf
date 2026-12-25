@@ -34,6 +34,7 @@ function explainShot({ hole, player, club, swing, aim, need, attack, shot }) {
   const miss = far(rest, target);
   if (miss < Math.max(3, target.y * 0.03)) return { cause: 'good', text: 'Well struck, and just where you wanted it.' };
   const replay = (change, at = hole) => playShot(at, player, club, { ...swing, ...change }, aim).flight.rest;
+  const at = surfaceOf(hole), trouble = { rough: 'into the rough', bunker: 'into the sand', water: 'into the water' };
   const { face, path, power } = swing, wanted = need ?? 1;
   const thumb = swing.source === 'thumb', open = faceWord(face, player.hand);
   const causes = [
@@ -42,13 +43,14 @@ function explainShot({ hole, player, club, swing, aim, need, attack, shot }) {
       : `The face was ${degrees(face)} ${open}, which sent it ${to}.`) },
     { cause: 'path', rest: replay({ path: 0 }), say: (to) => `You swung ${degrees(path)} to the ${path > 0 ? 'right' : 'left'}, which sent it ${to}.` },
     { cause: 'power', rest: replay({ power: wanted }), say: (to) => `You swung ${Math.round(power * 100)}% when it needed ${Math.round(wanted * 100)}%, which sent it ${to}.` },
-    { cause: 'aim', rest: playShot(hole, player, club, swing, 0).flight.rest, say: (to) => `The swing was fine. Your aim sent it ${to}.` },
+    { cause: 'aim', rest: playShot(hole, player, club, swing, 0).flight.rest, say: (to) => `The swing was fine. Your aim took it ${to}.` },
     { cause: 'wind', rest: replay({}, { ...hole, wind: { ...hole.wind, x: 0, y: 0, mph: 0 } }), say: (to) => `The swing was fine. The wind took it ${to}.` },
   ].filter((c) => !(c.cause === 'aim' && Math.abs(aim) < 0.5 * DEG));
   for (const c of causes) c.gain = miss - far(c.rest, target);
   const worst = causes.reduce((a, b) => (b.gain > a.gain ? b : a));
   if (worst.gain < Math.max(1.5, miss * 0.2)) return { cause: 'none', text: need === null ? 'That club can’t get there from here.' : 'No single thing to blame. A little of everything, and the bounce.' };
-  return { cause: worst.cause, text: worst.say(moved(rest, worst.rest)) };
+  const across = rest.x - worst.rest.x, side = Math.abs(across) < 2 ? '' : ` on the ${across > 0 ? 'right' : 'left'}`;
+  return { cause: worst.cause, text: worst.say(worst.cause !== 'power' && at(worst.rest.x, worst.rest.y) !== shot.lie && trouble[shot.lie] ? trouble[shot.lie] + side : moved(rest, worst.rest)) };
 }
 
 /** The pace and line that would finish at the cup, slope included. Speed in m/s, aim in radians right. */
