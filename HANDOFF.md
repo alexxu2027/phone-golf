@@ -7,6 +7,7 @@
 - **Swing arc:** a drawing of the swing next to each full phone shot.
 - **Feel:** strike sounds that change with how clean the hit was, slow motion and a close-up near the cup, holed balls drop in, no flag in the way on short putts.
 - **Look:** a theme for each hole, raised greens, sunken bunkers, moving water, tree sprites, overhead map. The raised ground is only drawn; ball physics still treat the land as flat apart from green slope.
+- **Coaching:** one sentence after each shot names the biggest cause of the miss, found by replaying the shot with each fault removed. The last three swings show faintly behind the new one.
 - **Published:** https://alexxu2027.github.io/phone-golf/ (public repo, GitHub Pages from `main`).
 
 ## Checked

@@ -112,13 +112,14 @@ export function phoneSwing({ show, motion, access, hand, title, detail, onswing,
 }
 
 /** The shape of the swing, seen face-on. Turning only: the phone can't tell where the hands went. */
-export function swingArc({ back, down, through }, hand) {
+export function swingArc({ back, down, through }, hand, earlier = []) {
   const flip = hand === 'left' ? -1 : 1;
   const line = (points) => points.map(([x, y]) => `${(x * flip * 50).toFixed(1)},${(-y * 50).toFixed(1)}`).join(' ');
   const box = el('div.arc');
   const [hx, hy] = line([through[0]]).split(',');
-  box.innerHTML = `<svg viewBox="-56 -56 112 112" role="img" aria-label="Your swing seen face-on: backswing in grey, downswing in yellow">
+  box.innerHTML = `<svg viewBox="-56 -56 112 112" role="img" aria-label="Your swing seen face-on: backswing in grey, downswing in yellow, earlier swings faint behind">
     <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+      ${earlier.map((a) => `<polyline points="${line([...a.back, ...a.down])}" stroke="#ffd23f" stroke-opacity=".22" stroke-width="2"/>`).join('')}
       <polyline points="${line(through)}" stroke="#35564a" stroke-width="2.5"/>
       <polyline points="${line(back)}" stroke="#8aa396" stroke-width="2.5"/>
       <polyline points="${line(down)}" stroke="#ffd23f" stroke-width="3.5"/>

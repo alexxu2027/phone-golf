@@ -79,7 +79,11 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--pencil); f
 .club span { color: var(--quiet); font-size: 15px; }
 .tray .hint { color: var(--quiet); font-size: 15px; text-align: center; margin-top: 10px; }
 .result { font: 700 54px/.95 var(--num); }
-.result + p { color: var(--quiet); margin: 6px auto 14px; }
+.result + p { margin: 6px auto 4px; }
+.fine { color: var(--quiet); font-size: 14px; }
+p.fine { margin-bottom: 14px; }
+.arcs { width: 112px; flex: none; text-align: center; line-height: 1.25; margin-bottom: 12px; }
+.arcs .arc { margin: 0 auto; }
 
 .meter { position: relative; height: 54px; border-radius: 10px; background: var(--ink-soft); overflow: hidden; }
 .meter i { position: absolute; top: 0; bottom: 0; }

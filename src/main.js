@@ -8,7 +8,7 @@ import { Scene } from './render.js';
 import { makeMap, drawMap } from './map.js';
 import { ThumbSwing, TOP } from './thumb.js';
 import * as sound from './sound.js';
-import { strikeQuality } from './coach.js';
+import { strikeQuality, explain, formatLeft, repeatability } from './coach.js';
 import { el, segmented } from './dom.js';
 import { Motion } from './motion.js';
 import { learnNormal, toShot, toPutt, WARMUPS, PUTT_SETTINGS, PUTT_PACE } from './swing.js';
@@ -208,8 +208,6 @@ function nextTurn() {
 
 const putting = () => shotView.club === PUTTER.id;
 const cameraBehind = (aim) => (putting() ? scene.puttCamera(aim) : scene.teeCamera(aim));
-/** Yards for a full shot, feet once you're close. */
-const formatLeft = (metres) => (metres < 30 * YARD ? `${Math.max(1, Math.round(metres / 0.3048))} ft` : `${Math.round(metres / YARD)} yd`);
 
 function windArrow(wind) {
   const box = el('div.wind');
@@ -499,7 +497,12 @@ function describeSwing({ clubId, launch, swing: { power, face, path, tempo } }) 
 
 function shotResult(shot) {
   // Describe the shot before recording it, because recording moves the round on.
-  const head = hud(), hand = round.players[round.turn].hand;
+  const head = hud(), player = round.players[round.turn];
+  const coach = explain({ ...shotView, player, swing: shot.swing, shot });
+  // Full phone swings this round, newest last, so each one can be compared with those before it.
+  const swings = ((round.swings ??= {})[player.id] ??= []);
+  const earlier = swings.slice(-3);
+  if (shot.swing.arc) swings.push(shot.swing);
   let title, story, next;
   if (round.course) {
     [title, story, next] = courseResult(shot);
@@ -512,8 +515,8 @@ function shotResult(shot) {
   show(head, el('div.gap'),
     el('div.tray', { role: 'status' },
       el('div.row', { style: 'align-items:flex-start' },
-        el('div', { style: 'flex:1' }, el('div.result', {}, title), el('p', {}, `${story} ${describeSwing(shot)}`)),
-        shot.swing.arc && swingArc(shot.swing.arc, hand)),
+        el('div', { style: 'flex:1' }, el('div.result', {}, title), el('p', {}, `${story} ${coach.text}`), el('p.fine', {}, describeSwing(shot))),
+        shot.swing.arc && el('div.arcs', {}, swingArc(shot.swing.arc, player.hand, earlier.map((s) => s.arc)), el('div.fine', {}, repeatability(swings.slice(-4))))),
       el('button.big', { type: 'button', onclick: nextTurn }, next)));
 }
 
