@@ -6,46 +6,24 @@ import { load, save, newPlayer, forGame, PLAYER_COLORS } from './players.js';
 import { Scene } from './render.js';
 import { ThumbSwing, TOP } from './thumb.js';
 import * as sound from './sound.js';
+import { el, segmented } from './dom.js';
+import { Motion } from './motion.js';
+import { learnNormal, toShot, WARMUPS } from './swing.js';
+import { phoneSwing, beforeYouSwing, swingLab, keepAwake } from './phone.js';
 
 const ui = document.getElementById('ui');
 const canvas = document.getElementById('scene');
 const scene = new Scene(canvas);
 const state = load();
+const motion = new Motion();
 let round = null;
-let shotView = null; // { club, aim } while a player is setting up
+let shotView = null; // { club, aim, need } while a player is setting up
 let frame = null; // draws the current scene; called on every animation frame
 
 // ---------- small helpers ----------
 
-/** el('button.big', { onclick }, 'Play') */
-function el(spec, props = {}, ...children) {
-  const [tag, ...classes] = spec.split('.');
-  const node = document.createElement(tag || 'div');
-  if (classes.length) node.className = classes.join(' ');
-  for (const [key, value] of Object.entries(props)) {
-    if (key.startsWith('on') || key in node) node[key] = value; else node.setAttribute(key, value);
-  }
-  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
-  return node;
-}
-
 const show = (...nodes) => { ui.replaceChildren(...nodes); };
 const seconds = () => performance.now() / 1000;
-
-function segmented(options, value, onpick) {
-  const box = el('div.seg', { role: 'group' });
-  for (const [key, label] of options) {
-    box.append(el('button', {
-      type: 'button', 'aria-pressed': String(key === value),
-      onclick: () => {
-        for (const b of box.children) b.setAttribute('aria-pressed', 'false');
-        box.children[options.findIndex((o) => o[0] === key)].setAttribute('aria-pressed', 'true');
-        onpick(key);
-      },
-    }, label));
-  }
-  return box;
-}
 
 function loop() {
   if (frame) frame();
@@ -58,6 +36,8 @@ window.addEventListener('resize', () => scene.resize());
 
 function homeScreen() {
   round = null;
+  motion.onsample = null;
+  keepAwake(false);
   const hole = makeHole(11, [120, 135], 'breezy');
   scene.setHole(hole);
   frame = () => scene.draw({ camera: scene.teeCamera(Math.sin(seconds() / 9) * 0.03), ball: { x: 0, y: 0, z: 0 } });
@@ -76,6 +56,7 @@ function homeScreen() {
       el('span', {}, p.name)),
     el('button.text', { type: 'button', onclick: () => bagScreen(p), 'aria-label': `Edit ${p.name}'s bag` }, 'Edit bag'))));
 
+  const strict = el('div', { hidden: state.mode !== 'phone' });
   const option = (label, control) => el('div', {}, el('div.label', {}, label), control);
   show(el('div.page.home', {},
     el('header.home-head', {}, el('h1', {}, 'Phone Golf'), el('p', {}, 'Closest to the pin, wherever you have a minute.')),
@@ -84,10 +65,21 @@ function homeScreen() {
         state.players.length < PLAYER_COLORS.length && el('button.text', { type: 'button', onclick: () => bagScreen(newPlayer(), true) }, 'Add player')),
       list,
       el('div.options', {},
+        option('Swing with', segmented([['thumb', 'Thumb'], ['phone', 'Phone as club']], state.mode, (v) => { state.mode = v; strict.hidden = v !== 'phone'; refresh(); })),
+        strict,
         option('Shots each', segmented([[3, '3'], [5, '5'], [9, '9']], state.holes, (v) => { state.holes = v; refresh(); })),
         option('Wind', segmented([['calm', 'Calm'], ['breezy', 'Breezy'], ['windy', 'Windy']], state.wind, (v) => { state.wind = v; refresh(); }))),
       start)));
+  strict.append(option('How much a crooked swing costs you', segmented([['easy', 'A little'], ['normal', 'Some'], ['real', 'All of it']], state.forgiveness, (v) => { state.forgiveness = v; refresh(); })),
+    el('button.text', { type: 'button', style: 'padding-left:0;margin-top:8px', onclick: openLab }, 'Test your swing'));
   refresh();
+}
+
+async function openLab() {
+  sound.unlock();
+  const access = await motion.start();
+  frame = null;
+  swingLab({ show, motion, access, players: state.players, back: () => { motion.onsample = null; homeScreen(); } });
 }
 
 // ---------- bag ----------
@@ -149,6 +141,9 @@ function bagScreen(player, isNew = false) {
     el('h2', {}, 'Clubs and carry'),
     el('p', {}, `Pick up to ${MAX_CLUBS}. Enter how far each one usually flies in the air. Leave any blank and we’ll estimate it from the others.`),
     el('table.clubs', {}, el('tbody', {}, rows)),
+    draft.swing && el('div', {}, el('h2', {}, 'Your normal swing'),
+      el('p', {}, 'Learned from your warm-ups. Every phone shot is compared with it.'),
+      el('button.plain', { type: 'button', style: 'margin-top:10px', onclick: (e) => { draft.swing = null; e.target.disabled = true; e.target.textContent = 'You’ll warm up next round'; } }, 'Warm up again next round')),
     !isNew && state.players.length > 1 && el('p', {}, el('button.text', {
       type: 'button',
       onclick: () => {
@@ -166,10 +161,22 @@ function bagScreen(player, isNew = false) {
 
 // ---------- a round ----------
 
-function startRound() {
+async function startRound() {
   sound.unlock();
+  let access = null;
+  if (state.mode === 'phone') {
+    access = await motion.start(); // iPhones only allow asking during a tap
+    keepAwake(true);
+  }
   const players = state.players.filter((p) => state.playing.includes(p.id)).map(forGame);
   round = newRound({ players, holes: state.holes, wind: state.wind });
+  round.mode = state.mode;
+  round.access = access;
+  if (round.mode === 'phone' && !state.safetySeen) {
+    frame = null;
+    beforeYouSwing({ show, access, next: () => { state.safetySeen = true; save(state); nextTurn(); }, back: homeScreen });
+    return;
+  }
   nextTurn();
 }
 
@@ -226,7 +233,7 @@ function aimScreen() {
   show(hud(), el('div.gap'),
     el('div.tray', {},
       el('div.club', {}, longer, el('div', { 'aria-live': 'polite' }, name, info), shorter),
-      el('button.big', { type: 'button', onclick: () => { stopAiming(); sound.unlock(); thumbScreen(); } }, 'Swing'),
+      el('button.big', { type: 'button', onclick: () => { stopAiming(); sound.unlock(); if (round.mode === 'phone') phoneScreen(); else thumbScreen(); } }, 'Swing'),
       el('p.hint', {}, 'Drag across the hole to aim.')));
   pick(0);
   const marks = marksOnHole();
@@ -301,6 +308,44 @@ function thumbScreen() {
   };
 }
 
+// ---------- phone swing ----------
+
+function phoneScreen() {
+  const player = round.players[round.turn];
+  const common = {
+    show, motion, access: round.access, hand: player.hand, back: aimScreen,
+    thumb: () => { round.mode = 'thumb'; thumbScreen(); },
+  };
+  const swings = [];
+  const camera = scene.teeCamera(shotView.aim), marks = marksOnHole();
+  frame = () => scene.draw({ camera, ball: { x: 0, y: 0, z: 0 }, marks });
+
+  const warmUp = () => phoneSwing({
+    ...common,
+    title: `Warm-up ${swings.length + 1} of ${WARMUPS}`,
+    detail: 'Make a normal full swing. The game learns what 100% means for you.',
+    onswing: (swing) => {
+      swings.push(swing);
+      if (swings.length < WARMUPS) return warmUp();
+      player.swing = learnNormal(swings);
+      // Sample swings only count for this round; they aren't how the player really swings.
+      if (!swings.some((s) => s.fake)) {
+        state.players.find((p) => p.id === player.id).swing = player.swing;
+        save(state);
+      }
+      real();
+    },
+  });
+  const real = () => phoneSwing({
+    ...common,
+    title: clubById(shotView.club).name,
+    detail: shotView.need ? `Swing about ${Math.round(shotView.need * 100)}%.` : 'Give it everything.',
+    waitForRaise: true,
+    onswing: (swing) => flyShot(toShot(swing, player.swing, state.forgiveness)),
+  });
+  if (player.swing) real(); else warmUp();
+}
+
 // ---------- ball in the air ----------
 
 function flyShot(swing) {
@@ -351,9 +396,12 @@ function describe(shot) {
   return `${where}${parts.length ? `, ${parts.join(' and ')}` : ''}.${cap}`;
 }
 
-function describeSwing({ power, face }) {
-  const turned = Math.round(Math.abs(face));
-  return `${Math.round(power * 100)}% swing, face ${turned === 0 ? 'square' : `${turned}° ${face > 0 ? 'right' : 'left'}`}.`;
+function describeSwing({ power, face, path, tempo }) {
+  const way = (v) => `${Math.round(Math.abs(v))}° ${v > 0 ? 'right' : 'left'}`;
+  const parts = [`${Math.round(power * 100)}% swing`, `face ${Math.round(Math.abs(face)) === 0 ? 'square' : way(face)}`];
+  if (Math.round(Math.abs(path)) > 0) parts.push(`path ${way(path)}`);
+  if (tempo) parts.push(`tempo ${tempo.toFixed(1)} to 1`);
+  return `${parts.join(', ')}.`;
 }
 
 function shotResult(shot) {

@@ -95,3 +95,18 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--pencil); f
 .card th:first-child, .card td:first-child { text-align: left; }
 .card tfoot td { font-weight: 700; border-bottom: 0; }
 @media (max-height: 480px) { .hud .yards { font-size: 44px; } .home-head { flex-basis: 110px; } }
+
+/* Swinging the phone */
+.tips { padding-left: 20px; margin-top: 18px; display: grid; gap: 14px; color: var(--quiet); }
+.tips strong { color: var(--paper); }
+.swing { flex: 1; display: flex; flex-direction: column; align-items: center; text-align: center; background: var(--ink); padding: calc(16px + var(--safe-t)) 24px calc(24px + var(--safe-b)); touch-action: none; }
+.swing h2 { font-size: 22px; }
+.swing .status { font: 700 52px/1 var(--num); margin: 14px 0; text-wrap: balance; }
+.swing p { max-width: 32ch; }
+.swing .extra { display: grid; gap: 12px; width: 100%; max-width: 360px; margin-top: 24px; justify-items: center; }
+.swing[data-mood=set] { background: var(--pencil); color: var(--ink); }
+.swing[data-mood=set] .plain { border-color: var(--ink); }
+.swing[data-mood=set] .status { font-size: 104px; }
+.swing[data-mood=hit] { background: var(--paper); color: var(--ink); }
+[hidden] { display: none !important; }
+.plain[disabled] { opacity: .5; }
