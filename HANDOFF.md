@@ -5,6 +5,7 @@
 - **Step 2:** phone swing reading, three warm-up swings per player, swing test page that saves recordings as CSV.
 - **Step 3:** three original holes (par 4, 3 and 5) with putting, for 1 to 4 players.
 - **Swing arc:** a drawing of the swing next to each full phone shot.
+- **Feel:** strike sounds that change with how clean the hit was, slow motion and a close-up near the cup, holed balls drop in, no flag in the way on short putts.
 - **Published:** https://alexxu2027.github.io/phone-golf/ (public repo, GitHub Pages from `main`).
 
 ## Checked

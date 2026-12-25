@@ -16,6 +16,8 @@ export async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => { if (wantLock && document.visibilityState === 'visible') keepAwake(true); });
 
+const crack = ({ speed }) => sound.contact(Math.min(1, speed / 25));
+
 /** A made-up swing. Less power means a shorter, slower one. */
 export const randomFake = (hand, power = 1) => ({
   hand, length: 190 * Math.sqrt(power), down: (0.27 / Math.sqrt(power)) * (0.95 + Math.random() * 0.12), back: 0.75 + Math.random() * 0.15,
@@ -43,7 +45,7 @@ export function beforeYouSwing({ show, next, back }) {
  * Locks the screen and waits for one swing. Only the Cancel button at the top edge, away from the
  * grip, does anything. onswing gets the measured swing.
  */
-export function phoneSwing({ show, motion, access, hand, title, detail, onswing, back, thumb, waitForRaise = false, settings = {}, sample = () => randomFake(hand) }) {
+export function phoneSwing({ show, motion, access, hand, title, detail, onswing, back, thumb, waitForRaise = false, settings = {}, sample = () => randomFake(hand), onimpact = crack, onmeasured = () => {} }) {
   const reader = new SwingReader({ hand, settings });
   const status = el('div.status', { role: 'status' }, reader.hint);
   const extra = el('div.extra');
@@ -88,7 +90,7 @@ export function phoneSwing({ show, motion, access, hand, title, detail, onswing,
     }
     const event = reader.process(sample);
     if (event?.type === 'set') sound.ready();
-    if (event?.type === 'impact') { sound.strike(Math.min(1, event.speed / 25)); say('Struck', 'hit'); return; }
+    if (event?.type === 'impact') { onimpact(event); say('Struck', 'hit'); return; }
     if (event?.type === 'swing') {
       if (event.swing.issues.includes('gap')) {
         reader.reset();
@@ -97,6 +99,7 @@ export function phoneSwing({ show, motion, access, hand, title, detail, onswing,
         return;
       }
       measured = { ...event.swing, fake: motion.faking };
+      onmeasured(measured);
       say(waitForRaise ? 'Bring the phone up to watch' : 'Got it. Bring the phone up', 'hit');
       extra.replaceChildren();
       // In case the phone never reads as raised, a tap works too, once the swing is clearly over.
@@ -160,7 +163,7 @@ export function swingLab({ show, motion, access, players, back }) {
     if (motion.live) rate.textContent = `${motion.rate.toFixed(0)} readings a second.`;
     const event = reader.process(sample);
     if (event?.type === 'set') sound.ready();
-    if (event?.type === 'impact') sound.strike(Math.min(1, event.speed / 25));
+    if (event?.type === 'impact') crack(event);
     if (event?.type === 'swing') {
       addSwing({ ...event.swing, fake: motion.faking });
       if (!motion.faking) {

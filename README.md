@@ -10,6 +10,7 @@ Run it on this computer with `npm start`, then open http://localhost:5173. Run t
 | `src/clubs.js` | Clubs, yardages, and turning a swing into launch numbers |
 | `src/game.js` | Holes, wind, scoring, club advice |
 | `src/course.js` | The three holes, strokes, and the scorecard |
+| `src/coach.js` | Explains a shot: how clean it was and what sent it off line |
 | `src/thumb.js` | The three-tap thumb swing |
 | `src/swing.js` | Reads a swing or putt from phone motion |
 | `src/motion.js` | Gets motion readings from the browser |

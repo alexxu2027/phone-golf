@@ -70,7 +70,15 @@ export class Scene {
   puttCamera(aim = 0) {
     const D = Math.max(2.5, this.hole.distance);
     const back = 2.2 + D * 0.4, s = Math.sin(aim), c = Math.cos(aim);
-    return { x: -s * back, y: -c * back, z: 1.3 + D * 0.3, tx: s * D * 0.7, ty: c * D * 0.7, tz: 0, f: this.w * 1.15, horizon: 0.42 };
+    return { x: -s * back, y: -c * back, z: 1.3 + D * 0.3, tx: s * D * 0.7, ty: c * D * 0.7, tz: 0, f: this.w * (1.15 + 2.2 / D), horizon: 0.42 };
+  }
+
+  /** Low and close to the cup, looking the way the ball is rolling. */
+  cupCamera(ball) {
+    const { pin } = this.hole;
+    const dx = pin.x - ball.x, dy = pin.y - ball.y, far = Math.hypot(dx, dy) || 1;
+    const back = Math.max(2.6, far + 1);
+    return { x: pin.x - (dx / far) * back, y: pin.y - (dy / far) * back, z: 1.35, tx: pin.x, ty: pin.y, tz: 0, f: this.w * 2.3, horizon: 0.5 };
   }
 
   static blend(a, b, k) {
@@ -136,7 +144,7 @@ export class Scene {
     this.polygon(pts, fill);
   }
 
-  draw({ camera, ball = null, trail = null, aim = null, marks = [], putting = false }) {
+  draw({ camera, ball = null, trail = null, aim = null, marks = [], putting = false, drop = null }) {
     const { ctx, w, h, hole } = this;
     this.useCamera(camera);
     const far = this.project(this.cam.x + this.fwd[0] * 4000, this.cam.y + this.fwd[1] * 4000, 0);
@@ -176,7 +184,7 @@ export class Scene {
     // Leave out trees that would stand between the camera and the ball.
     const blocking = (t) => { const [r, , d] = this.toCamera(t.x, t.y, 0); return d < 26 && Math.abs(r) < 10; };
     const items = this.trees.filter((t) => !blocking(t)).map((t) => ({ y: t.y, draw: () => this.drawTree(t) }));
-    items.push({ y: hole.pin.y, draw: () => this.drawFlag() });
+    items.push({ y: hole.pin.y, draw: () => this.drawFlag(drop) });
     items.sort((a, b) => b.y - a.y);
     for (const item of items) item.draw();
     if (trail?.length > 1) this.drawTrail(trail);
@@ -219,16 +227,24 @@ export class Scene {
     ctx.fill();
   }
 
-  drawFlag() {
+  /** drop: 0 to 1 while a holed ball falls into the cup. */
+  drawFlag(drop) {
     const { pin, wind } = this.hole;
     const a = this.project(pin.x, pin.y, 0), b = this.project(pin.x, pin.y, 2.4);
     if (!a || !b) return;
     const { ctx } = this;
     const tall = Math.max(30, a.y - b.y); // keep the flag visible from far away
     const top = a.y - tall;
-    const cup = Math.max(1.6, a.k * 0.09);
-    ctx.fillStyle = '#23402c';
-    ctx.beginPath(); ctx.ellipse(a.x, a.y, cup, cup * 0.4, 0, 0, 7); ctx.fill();
+    const cup = Math.max(1.6, a.k * 0.075), flat = Math.min(0.6, Math.max(0.2, -this.fwd[2]));
+    ctx.fillStyle = '#1b3324';
+    ctx.beginPath(); ctx.ellipse(a.x, a.y, cup, cup * flat, 0, 0, 7); ctx.fill();
+    if (cup > 6) { // the white liner on the far wall
+      ctx.strokeStyle = '#f4f1e2'; ctx.lineWidth = cup * 0.09;
+      ctx.beginPath(); ctx.ellipse(a.x, a.y + cup * 0.07, cup * 0.95, cup * flat * 0.95, 0, Math.PI * 1.03, Math.PI * 1.97); ctx.stroke();
+    }
+    if (drop !== null) this.drawDrop(a, cup, flat, drop);
+    // Up close the flag is out, as if someone had pulled it.
+    if (Math.hypot(this.cam.x - pin.x, this.cam.y - pin.y) < 7) return;
     ctx.strokeStyle = '#fffdf3';
     ctx.lineWidth = Math.max(1.5, tall * 0.03);
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(a.x, top); ctx.stroke();
@@ -241,6 +257,20 @@ export class Scene {
     ctx.lineTo(a.x, top + tall * 0.28);
     ctx.fill();
   }
+
+  drawDrop(at, cup, flat, k) {
+    const { ctx } = this, r = this.ballSize(at.k);
+    ctx.save();
+    ctx.beginPath(); // everything above the front lip of the cup
+    ctx.rect(at.x - cup, at.y - 200, cup * 2, 200);
+    ctx.ellipse(at.x, at.y, cup, cup * flat, 0, 0, Math.PI);
+    ctx.clip();
+    ctx.fillStyle = k < 0.6 ? COLORS.ball : '#c9d2c4';
+    ctx.beginPath(); ctx.arc(at.x, at.y - r * 0.6 + k * k * r * 3.4, r, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+
+  ballSize(k) { return Math.max(3.2, Math.min(13, k * 0.035)); }
 
   /** Short dashes that drift downhill across the green, faster where it is steeper. */
   drawSlope() {
@@ -313,7 +343,7 @@ export class Scene {
     const p = this.project(x, y, z + 0.02), s = this.project(x, y, 0);
     if (!p || !s) return;
     const { ctx } = this;
-    const r = Math.max(3.2, Math.min(9, p.k * 0.06));
+    const r = this.ballSize(p.k);
     ctx.fillStyle = 'rgba(15,35,20,.4)';
     ctx.beginPath(); ctx.ellipse(s.x, s.y, r, r * 0.45, 0, 0, 7); ctx.fill();
     ctx.fillStyle = COLORS.ball;

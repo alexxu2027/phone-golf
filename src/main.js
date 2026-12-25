@@ -1,12 +1,13 @@
 // Screens and the shot loop: aim, swing, watch, result.
 import { CLUBS, MAX_CLUBS, CARRY_LIMITS, PUTTER, clubById, fillYardages } from './clubs.js';
 import { YARD, DEG, puttSpeed } from './flight.js';
-import { newRound, recordShot, standings, playShot, suggestClub, powerNeeded, formatMiss, makeHole, MAX_MISS } from './game.js';
+import { newRound, recordShot, standings, playShot, suggestClub, powerNeeded, formatMiss, makeHole, surfaceOf, MAX_MISS } from './game.js';
 import { newCourseRound, planShot, takeShot, leaderboard, formatToPar, scoreName } from './course.js';
 import { load, save, newPlayer, forGame, PLAYER_COLORS } from './players.js';
 import { Scene } from './render.js';
 import { ThumbSwing, TOP } from './thumb.js';
 import * as sound from './sound.js';
+import { strikeQuality } from './coach.js';
 import { el, segmented } from './dom.js';
 import { Motion } from './motion.js';
 import { learnNormal, toShot, toPutt, WARMUPS, PUTT_SETTINGS, PUTT_PACE } from './swing.js';
@@ -25,6 +26,7 @@ let frame = null; // draws the current scene; called on every animation frame
 
 const show = (...nodes) => { ui.replaceChildren(...nodes); };
 const seconds = () => performance.now() / 1000;
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 function loop() {
   if (frame) frame();
@@ -330,7 +332,6 @@ function thumbScreen() {
     finished = true;
     // A putter face barely twists, so the same miss costs far less on the green.
     if (putting()) result.face *= PUTT_FACE;
-    sound.strike(putting() ? 0.1 : result.power);
     flyShot(result);
   };
   const tap = () => {
@@ -385,6 +386,7 @@ function phoneScreen() {
     detail: shotView.need ? `Swing about ${Math.round(shotView.need * 100)}%.` : 'Give it everything.',
     sample: () => randomFake(player.hand, Math.max(0.3, Math.min(1, shotView.need || 1))),
     waitForRaise: true,
+    onmeasured: (swing) => ringFor(toShot(swing, player.swing, state.forgiveness)),
     onswing: (swing) => flyShot(toShot(swing, player.swing, state.forgiveness)),
   });
   const stroke = () => phoneSwing({
@@ -392,6 +394,7 @@ function phoneScreen() {
     title: 'Putter',
     detail: `${formatLeft(shotView.hole.distance)}, ${readGreen(shotView.hole)}. Make the stroke you’d make for real.`,
     settings: PUTT_SETTINGS,
+    onimpact: () => sound.putt(),
     sample: () => samplePutt(player.hand, shotView.hole.distance),
     waitForRaise: true,
     onswing: (swing) => flyShot(toPutt(swing, state.forgiveness)),
@@ -408,6 +411,8 @@ function samplePutt(hand, distance) {
 
 // ---------- ball in the air ----------
 
+const ringFor = (swing) => sound.ring(strikeQuality(swing), clubById(shotView.club).launch);
+
 function flyShot(swing) {
   const { hole } = shotView, player = round.players[round.turn];
   const isPutt = putting();
@@ -417,27 +422,42 @@ function flyShot(swing) {
   const marks = marksOnHole();
   const from = cameraBehind(shotView.aim);
   const smooth = (k) => { const c = Math.max(0, Math.min(1, k)); return c * c * (3 - 2 * c); };
-  const began = seconds();
+  const toCup = (p) => Math.hypot(p.x - hole.pin.x, p.y - hole.pin.y);
+  // A ball that goes in, or nearly does, gets a close-up in slow motion.
+  const drama = shot.holed || points.some((p) => p.z < 0.05 && toCup(p) < 0.4);
   let i = 0, landed = isPutt, ended = false, eye = null;
+  let clock = 0, last = seconds(), slowLeft = 1.8, close = 0, closeUp = null, fell = null;
+
+  // Phone swings already made their sounds, at the moment of impact.
+  if (swing.source !== 'phone') { if (isPutt) sound.putt(); else { sound.contact(swing.power); ringFor(swing); } }
 
   show(hud(), el('div.gap'));
   const skip = () => { i = points.length - 1; };
   setTimeout(() => { if (!ended) canvas.onpointerdown = skip; }, 600);
 
   frame = () => {
-    const t = seconds() - began;
-    while (i < points.length - 1 && points[i + 1].t <= t) i++;
-    const ball = points[i];
+    const now = seconds(), dt = Math.min(0.1, now - last);
+    last = now;
+    const near = drama && points[i].z < 0.05 && toCup(points[i]) < 1.6 && points[i].t > 0;
+    const slow = near && slowLeft > 0 && i < points.length - 1;
+    if (slow) slowLeft -= dt;
+    clock += dt * (slow ? 0.4 : 1);
+    while (i < points.length - 1 && points[i + 1].t <= clock) i++;
+    const ball = points[i], stopped = i === points.length - 1;
     // The camera moves to the green over the second half of the flight.
     const k = isPutt ? 0 : smooth((ball.t / shot.flight.flightTime - 0.42) / 0.5);
     const target = scene.greenCamera(ball);
     eye = eye ? Scene.blend(eye, target, 0.12) : target;
-    scene.draw({ camera: Scene.blend(from, eye, k), ball: shot.holed && i === points.length - 1 ? null : ball, trail: points.slice(0, i + 1).filter((_, n) => n % 3 === 0 || n === i), marks, putting: isPutt });
-    if (!landed && ball.t >= shot.flight.flightTime) { landed = true; shot.lie === 'water' && total - ball.t < 0.05 ? sound.splash() : sound.land(); }
-    if (!ended && i === points.length - 1) {
+    if (near && !calmMotion.matches) closeUp ??= scene.cupCamera(ball);
+    if (closeUp) close = Math.min(1, close + dt / 0.7);
+    if (stopped && shot.holed) { if (fell === null) { fell = 0; sound.drop(); } else fell += dt; }
+    const camera = Scene.blend(from, eye, k);
+    scene.draw({ camera: closeUp ? Scene.blend(camera, closeUp, smooth(close)) : camera, ball: fell === null ? ball : null, drop: fell === null ? null : Math.min(1, fell / 0.4), trail: points.slice(0, i + 1).filter((_, n) => n % 3 === 0 || n === i), marks, putting: isPutt });
+    if (!landed && ball.t >= shot.flight.flightTime) { landed = true; shot.lie === 'water' && total - ball.t < 0.05 ? sound.splash() : sound.land(surfaceOf(hole)(ball.x, ball.y)); }
+    if (!ended && stopped && (fell === null || fell > 0.8)) {
       ended = true;
       canvas.onpointerdown = null;
-      if (shot.holed) sound.holed();
+      if (shot.holed) sound.holed(); else if (drama) sound.missed();
       shotResult(shot);
     }
   };
