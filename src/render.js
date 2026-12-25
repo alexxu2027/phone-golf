@@ -2,7 +2,7 @@
 import { random } from './game.js';
 
 const COLORS = {
-  skyTop: '#7fb0c9', skyLow: '#f3dfbf', farTrees: '#3f6658', ground: '#5d8a4c', groundFar: '#7d9f63',
+  skyTop: '#7fb0c9', skyLow: '#f3dfbf', farTrees: '#3f6658', ground: '#5d8a4c', fairway: '#7db35c', groundFar: '#7d9f63',
   stripe: 'rgba(255,255,235,.055)', tee: '#8fbf69', fringe: '#7fb45c', green: '#a5d67a', greenLight: '#b4e088',
   sand: '#efdcae', sandLip: '#c2a873', water: '#3f86a6', waterLight: '#7db7cc',
   trunk: '#5a4636', leaves: ['#2f5b45', '#3a6b4a', '#4a7a4c'], flag: '#ee4b2b', ball: '#ffffff', line: '#ffd23f',
@@ -28,6 +28,10 @@ export class Scene {
 
   setHole(hole) {
     this.hole = hole;
+    if (hole.trees) {
+      this.trees = hole.trees.map((t) => ({ ...t, color: COLORS.leaves[t.tone] }));
+      return;
+    }
     const r = random(hole.seed ^ 0x5f3759df);
     this.trees = [];
     const D = hole.distance;
@@ -52,7 +56,7 @@ export class Scene {
 
   /** Just short of the green, watching the ball come in. */
   greenCamera(ball) {
-    const { pin } = this.hole;
+    const pin = { x: 0, y: this.hole.distance }; // the target: the pin, or a landing spot
     const x = pin.x * 0.6 + ball.x * 0.4;
     const far = Math.hypot(ball.x - pin.x, ball.y - pin.y);
     const spread = Math.min(1, far / 60);
@@ -60,6 +64,13 @@ export class Scene {
       x: x * 0.7, y: Math.min(pin.y, ball.y + 14) - 24 - spread * 22, z: 9 + spread * 14,
       tx: x, ty: pin.y * 0.6 + Math.max(ball.y, pin.y - 40) * 0.4, tz: 0.5, f: Math.max(this.w * 1.05, this.h * 0.55), horizon: 0.45,
     };
+  }
+
+  /** Low behind the ball on the green. */
+  puttCamera(aim = 0) {
+    const D = Math.max(2.5, this.hole.distance);
+    const back = 2.2 + D * 0.4, s = Math.sin(aim), c = Math.cos(aim);
+    return { x: -s * back, y: -c * back, z: 1.3 + D * 0.3, tx: s * D * 0.7, ty: c * D * 0.7, tz: 0, f: this.w * 1.15, horizon: 0.42 };
   }
 
   static blend(a, b, k) {
@@ -125,7 +136,7 @@ export class Scene {
     this.polygon(pts, fill);
   }
 
-  draw({ camera, ball = null, trail = null, aim = null, marks = [] }) {
+  draw({ camera, ball = null, trail = null, aim = null, marks = [], putting = false }) {
     const { ctx, w, h, hole } = this;
     this.useCamera(camera);
     const far = this.project(this.cam.x + this.fwd[0] * 4000, this.cam.y + this.fwd[1] * 4000, 0);
@@ -144,8 +155,10 @@ export class Scene {
     this.drawTreeLine(horizon);
 
     const D = hole.distance;
-    for (let y = -10; y < D + 60; y += 16) this.polygon([[-90, y], [90, y], [90, y + 8], [-90, y + 8]], COLORS.stripe);
-    this.polygon([[-1.8, -2.2], [1.8, -2.2], [1.8, 2.2], [-1.8, 2.2]], COLORS.tee);
+    for (let y = -10; y < D + 60; y += 16) this.polygon([[-140, y], [140, y], [140, y + 8], [-140, y + 8]], COLORS.stripe);
+    if (hole.fairway) this.polygon(strip(hole.fairway), COLORS.fairway);
+    const tee = hole.tee ?? { x: 0, y: 0 };
+    this.polygon([[tee.x - 1.8, tee.y - 2.2], [tee.x + 1.8, tee.y - 2.2], [tee.x + 1.8, tee.y + 2.2], [tee.x - 1.8, tee.y + 2.2]], COLORS.tee);
     if (hole.water) {
       this.ellipse(hole.water, '#3d6b4a', 1);
       this.ellipse(hole.water, COLORS.water);
@@ -156,10 +169,13 @@ export class Scene {
     this.ellipse({ ...hole.green, rx: hole.green.rx * 0.6, ry: hole.green.ry * 0.55 }, COLORS.greenLight);
     for (const b of hole.bunkers) { this.ellipse(b, COLORS.sandLip, 0.5, 0.5); this.ellipse(b, COLORS.sand); }
 
+    if (putting && hole.slope) this.drawSlope();
     if (aim) this.drawAim(aim);
     for (const m of marks) this.drawMark(m);
 
-    const items = this.trees.map((t) => ({ y: t.y, draw: () => this.drawTree(t) }));
+    // Leave out trees that would stand between the camera and the ball.
+    const blocking = (t) => { const [r, , d] = this.toCamera(t.x, t.y, 0); return d < 26 && Math.abs(r) < 10; };
+    const items = this.trees.filter((t) => !blocking(t)).map((t) => ({ y: t.y, draw: () => this.drawTree(t) }));
     items.push({ y: hole.pin.y, draw: () => this.drawFlag() });
     items.sort((a, b) => b.y - a.y);
     for (const item of items) item.draw();
@@ -226,17 +242,42 @@ export class Scene {
     ctx.fill();
   }
 
+  /** Short dashes that drift downhill across the green, faster where it is steeper. */
+  drawSlope() {
+    const { ctx, hole: { green, slope } } = this;
+    const steep = Math.hypot(slope.x, slope.y);
+    if (steep < 0.002) return;
+    const down = { x: -slope.x / steep, y: -slope.y / steep };
+    const gap = 2.4, long = 0.35 + steep * 14;
+    const drift = ((performance.now() / 1000) * steep * 45) % gap;
+    ctx.strokeStyle = 'rgba(32,74,44,.42)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    const size = Math.max(green.rx, green.ry);
+    for (let a = -size; a <= size; a += gap) {
+      for (let b = -size; b <= size; b += gap) {
+        // a runs downhill, b across it; both are measured from the middle of the green.
+        const x = green.x + down.x * (a + drift) - down.y * b, y = green.y + down.y * (a + drift) + down.x * b;
+        if (!inside(green, x, y) || !inside(green, x + down.x * long, y + down.y * long)) continue;
+        const p = this.project(x, y), q = this.project(x + down.x * long, y + down.y * long);
+        if (p && q) { ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); }
+      }
+    }
+    ctx.stroke();
+  }
+
   drawAim({ angle, reach }) {
     const { ctx } = this;
     ctx.fillStyle = COLORS.line;
-    for (let d = 8; d < reach; d += Math.max(4, d * 0.07)) {
+    const short = reach < 30;
+    for (let d = short ? 0.4 : 8; d < reach; d += short ? Math.max(0.25, reach / 18) : Math.max(4, d * 0.07)) {
       const p = this.project(Math.sin(angle) * d, Math.cos(angle) * d);
       if (p) { ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(p.x, p.y, 1.8, 0, 7); ctx.fill(); }
     }
     ctx.globalAlpha = 1;
     const end = this.project(Math.sin(angle) * reach, Math.cos(angle) * reach);
     if (!end) return;
-    const r = Math.max(7, end.k * 2.5);
+    const r = short ? 7 : Math.max(7, end.k * 2.5);
     ctx.strokeStyle = COLORS.line;
     ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.ellipse(end.x, end.y, r, r * 0.42, 0, 0, 7); ctx.stroke();
@@ -278,4 +319,27 @@ export class Scene {
     ctx.fillStyle = COLORS.ball;
     ctx.beginPath(); ctx.arc(p.x, p.y - r * 0.6, r, 0, 7); ctx.fill();
   }
+}
+
+/** The outline of a mown strip along a line, with rounded ends. */
+function strip({ line, half }) {
+  const left = [], right = [];
+  line.forEach((p, i) => {
+    const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const nx = (b.y - a.y) / len, ny = -(b.x - a.x) / len;
+    left.push([p.x - nx * half, p.y - ny * half]);
+    right.push([p.x + nx * half, p.y + ny * half]);
+  });
+  const cap = (p, q) => { // half circle from p to q, bulging away from the strip
+    const cx = (p[0] + q[0]) / 2, cy = (p[1] + q[1]) / 2, start = Math.atan2(p[1] - cy, p[0] - cx);
+    return Array.from({ length: 9 }, (_, i) => { const t = start - ((i + 1) / 10) * Math.PI; return [cx + half * Math.cos(t), cy + half * Math.sin(t)]; });
+  };
+  right.reverse();
+  return [...left, ...cap(left.at(-1), right[0]), ...right, ...cap(right.at(-1), left[0])];
+}
+
+function inside(e, x, y) {
+  const c = Math.cos(e.turn), s = Math.sin(e.turn), dx = x - e.x, dy = y - e.y;
+  return ((dx * c + dy * s) / e.rx) ** 2 + ((-dx * s + dy * c) / e.ry) ** 2 <= 0.94;
 }

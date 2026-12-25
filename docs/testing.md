@@ -8,9 +8,10 @@ No swing made with a phone has been tested yet. These are the closest stand-ins 
 | --- | --- | --- |
 | [dgeneau/Golf-Analysis](https://github.com/dgeneau/Golf-Analysis) | One golfer's lead-wrist sensor, 60 readings a second: 42 strokes, 22 of them in a range session with Toptracer ball data | No. It has no license, so it was only analysed, not copied |
 | [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu), subject 64, from the [BVH conversion](https://github.com/una-dinosauria/cmu-mocap) | Ten full swings and five putts at 120 frames a second | Yes, lead-hand orientation from nine swings |
+| [H-MOVE-LAB/golf_imu](https://github.com/H-MOVE-LAB/golf_imu) (MIT license), from Rossanigo et al., *Sensors* 2026, 26(13):4092 | 23 putts from a sensor on the putter shaft, 100 readings a second | Yes, orientation from ten putts |
 | [alexxu2027/airswing](https://github.com/alexxu2027/airswing) | Slow handheld AirPod movements | No |
 
-In each case the wrist or hand stood in for a phone held as a club. Both turn less than a club does and are held differently, so speeds and face angles here are not what a phone will show.
+For full swings, the wrist or hand stood in for a phone held as a club. Both turn less than a club does and are held differently, so speeds and face angles here are not what a phone will show.
 
 ## Results
 
@@ -32,4 +33,13 @@ The settings were chosen on the wrist data, so those results flatter the reader.
 ## Known limits
 
 - Path is noisier than face. It depends on which way the phone leans at address, which varied by up to 8 degrees between swings while the golfer's real direction varied by 2 to 4.
-- Putts are too small and slow for the current settings. Putting needs its own.
+- Hand-held putts are less certain than the results below suggest. Only 3 of the 5 motion capture putts are read.
+
+## Putting
+
+Putts use their own settings, chosen on the 23 real putts, so these results flatter the reader too.
+
+- All 23 are read, 22 with impact within 40 ms of the ball strike. The other is read 0.6 seconds early. The clubface at impact is within 1 degree of address in 19 of the 23.
+- Short strokes never reach the speed that starts a full swing, so a putt also starts once the putter has moved 1 degree.
+- Holding still with a small hand tremor never set off a false putt in simulation.
+- How far a stroke rolls (`PUTT_PACE` in `src/swing.js`) is worked out from a typical putter length, not measured.

@@ -1,15 +1,16 @@
 // Screens and the shot loop: aim, swing, watch, result.
-import { CLUBS, MAX_CLUBS, CARRY_LIMITS, clubById, fillYardages } from './clubs.js';
-import { YARD, DEG } from './flight.js';
+import { CLUBS, MAX_CLUBS, CARRY_LIMITS, PUTTER, clubById, fillYardages } from './clubs.js';
+import { YARD, DEG, puttSpeed } from './flight.js';
 import { newRound, recordShot, standings, playShot, suggestClub, powerNeeded, formatMiss, makeHole, MAX_MISS } from './game.js';
+import { newCourseRound, planShot, takeShot, leaderboard, formatToPar, scoreName } from './course.js';
 import { load, save, newPlayer, forGame, PLAYER_COLORS } from './players.js';
 import { Scene } from './render.js';
 import { ThumbSwing, TOP } from './thumb.js';
 import * as sound from './sound.js';
 import { el, segmented } from './dom.js';
 import { Motion } from './motion.js';
-import { learnNormal, toShot, WARMUPS } from './swing.js';
-import { phoneSwing, beforeYouSwing, swingLab, keepAwake } from './phone.js';
+import { learnNormal, toShot, toPutt, WARMUPS, PUTT_SETTINGS, PUTT_PACE } from './swing.js';
+import { phoneSwing, beforeYouSwing, swingLab, swingArc, keepAwake, randomFake } from './phone.js';
 
 const ui = document.getElementById('ui');
 const canvas = document.getElementById('scene');
@@ -17,7 +18,7 @@ const scene = new Scene(canvas);
 const state = load();
 const motion = new Motion();
 let round = null;
-let shotView = null; // { club, aim, need } while a player is setting up
+let shotView = null; // the shot being set up: { hole (as seen from the ball), club, aim, need, attack }
 let frame = null; // draws the current scene; called on every animation frame
 
 // ---------- small helpers ----------
@@ -42,7 +43,7 @@ function homeScreen() {
   scene.setHole(hole);
   frame = () => scene.draw({ camera: scene.teeCamera(Math.sin(seconds() / 9) * 0.03), ball: { x: 0, y: 0, z: 0 } });
 
-  const start = el('button.big', { type: 'button', onclick: startRound }, 'Play closest to the pin');
+  const start = el('button.big', { type: 'button', onclick: startRound }, 'Play');
   const refresh = () => { start.disabled = state.playing.length === 0; save(state); };
   const list = el('ul.players', {}, state.players.map((p) => el('li', {},
     el('label', {},
@@ -57,19 +58,22 @@ function homeScreen() {
     el('button.text', { type: 'button', onclick: () => bagScreen(p), 'aria-label': `Edit ${p.name}'s bag` }, 'Edit bag'))));
 
   const strict = el('div', { hidden: state.mode !== 'phone' });
+  const count = el('div', { hidden: state.game === 'course' });
   const option = (label, control) => el('div', {}, el('div.label', {}, label), control);
   show(el('div.page.home', {},
-    el('header.home-head', {}, el('h1', {}, 'Phone Golf'), el('p', {}, 'Closest to the pin, wherever you have a minute.')),
+    el('header.home-head', {}, el('h1', {}, 'Phone Golf'), el('p', {}, 'A few shots, wherever you have a minute.')),
     el('div.sheet', {},
       el('div.row.spread', {}, el('h2', {}, 'Who’s playing'),
         state.players.length < PLAYER_COLORS.length && el('button.text', { type: 'button', onclick: () => bagScreen(newPlayer(), true) }, 'Add player')),
       list,
       el('div.options', {},
+        option('Game', segmented([['pin', 'Closest to the pin'], ['course', 'Three holes']], state.game, (v) => { state.game = v; count.hidden = v === 'course'; refresh(); })),
         option('Swing with', segmented([['thumb', 'Thumb'], ['phone', 'Phone as club']], state.mode, (v) => { state.mode = v; strict.hidden = v !== 'phone'; refresh(); })),
         strict,
-        option('Shots each', segmented([[3, '3'], [5, '5'], [9, '9']], state.holes, (v) => { state.holes = v; refresh(); })),
+        count,
         option('Wind', segmented([['calm', 'Calm'], ['breezy', 'Breezy'], ['windy', 'Windy']], state.wind, (v) => { state.wind = v; refresh(); }))),
       start)));
+  count.append(option('Shots each', segmented([[3, '3'], [5, '5'], [9, '9']], state.holes, (v) => { state.holes = v; refresh(); })));
   strict.append(option('How much a crooked swing costs you', segmented([['easy', 'A little'], ['normal', 'Some'], ['real', 'All of it']], state.forgiveness, (v) => { state.forgiveness = v; refresh(); })),
     el('button.text', { type: 'button', style: 'padding-left:0;margin-top:8px', onclick: openLab }, 'Test your swing'));
   refresh();
@@ -139,7 +143,7 @@ function bagScreen(player, isNew = false) {
     el('h2', {}, 'Swings'),
     segmented([['right', 'Right-handed'], ['left', 'Left-handed']], draft.hand, (v) => { draft.hand = v; }),
     el('h2', {}, 'Clubs and carry'),
-    el('p', {}, `Pick up to ${MAX_CLUBS}. Enter how far each one usually flies in the air. Leave any blank and we’ll estimate it from the others.`),
+    el('p', {}, `Pick up to ${MAX_CLUBS}; your putter makes 14. Enter how far each one usually flies in the air. Leave any blank and we’ll estimate it from the others.`),
     el('table.clubs', {}, el('tbody', {}, rows)),
     draft.swing && el('div', {}, el('h2', {}, 'Your normal swing'),
       el('p', {}, 'Learned from your warm-ups. Every phone shot is compared with it.'),
@@ -169,7 +173,7 @@ async function startRound() {
     keepAwake(true);
   }
   const players = state.players.filter((p) => state.playing.includes(p.id)).map(forGame);
-  round = newRound({ players, holes: state.holes, wind: state.wind });
+  round = state.game === 'course' ? newCourseRound({ players, wind: state.wind }) : newRound({ players, holes: state.holes, wind: state.wind });
   round.mode = state.mode;
   round.access = access;
   if (round.mode === 'phone' && !state.safetySeen) {
@@ -180,18 +184,29 @@ async function startRound() {
   nextTurn();
 }
 
-const marksOnHole = () => round.shots.flatMap((shots, i) => {
+/** Where the other players finished, in closest to the pin. */
+const marksOnHole = () => (round.course ? [] : round.shots).flatMap((shots, i) => {
   const s = shots[round.hole];
   return s && s.lie !== 'water' ? [{ ...s.flight.rest, color: PLAYER_COLORS[i] }] : [];
 });
 
 function nextTurn() {
   if (round.done) return resultsScreen();
-  const hole = round.holes[round.hole];
-  scene.setHole(hole);
-  shotView = { club: suggestClub(hole, round.players[round.turn]), aim: 0 };
+  const hole = round.holes[round.hole], player = round.players[round.turn];
+  if (round.course) {
+    const { view, club, attack } = planShot(hole, player, round.ball, round.lie);
+    shotView = { hole: view, club, attack, aim: 0 };
+  } else {
+    shotView = { hole, club: suggestClub(hole, player), attack: true, aim: 0 };
+  }
+  scene.setHole(shotView.hole);
   aimScreen();
 }
+
+const putting = () => shotView.club === PUTTER.id;
+const cameraBehind = (aim) => (putting() ? scene.puttCamera(aim) : scene.teeCamera(aim));
+/** Yards for a full shot, feet once you're close. */
+const formatLeft = (metres) => (metres < 30 * YARD ? `${Math.max(1, Math.round(metres / 0.3048))} ft` : `${Math.round(metres / YARD)} yd`);
 
 function windArrow(wind) {
   const box = el('div.wind');
@@ -202,17 +217,35 @@ function windArrow(wind) {
 }
 
 function hud() {
-  const hole = round.holes[round.hole], player = round.players[round.turn];
+  const { hole } = shotView, player = round.players[round.turn];
+  const several = round.players.length > 1;
+  const [number, unit] = formatLeft(Math.hypot(hole.pin.x, hole.pin.y)).split(' ');
+  const map = round.holes[round.hole];
   return el('div.hud', {},
     el('div', {},
-      el('div.who', {}, `${round.players.length > 1 ? `${player.name}, shot` : 'Shot'} ${round.hole + 1} of ${round.holes.length}`),
-      el('div.yards', {}, String(Math.round(hole.distance / YARD)), el('small', {}, 'yd'))),
-    windArrow(hole.wind));
+      el('div.who', {}, round.course
+        ? `${several ? `${player.name}, hole` : 'Hole'} ${round.hole + 1}, par ${map.par}`
+        : `${several ? `${player.name}, shot` : 'Shot'} ${round.hole + 1} of ${round.holes.length}`),
+      el('div.yards', {}, number, el('small', {}, unit)),
+      round.course && el('div.who', {}, `${LIE_NAMES[round.lie]}, stroke ${round.strokes + 1}`)),
+    putting() ? null : windArrow(hole.wind));
+}
+
+const LIE_NAMES = { tee: 'Tee', fairway: 'Fairway', rough: 'Rough', bunker: 'Sand', green: 'Green', fringe: 'Fringe', water: 'Water' };
+
+/** "Uphill, breaks left" for the putt ahead. */
+function readGreen({ slope }) {
+  const parts = [];
+  if (Math.abs(slope?.y ?? 0) > 0.004) parts.push(slope.y > 0 ? 'uphill' : 'downhill');
+  if (Math.abs(slope?.x ?? 0) > 0.004) parts.push(`breaks ${slope.x > 0 ? 'left' : 'right'}`);
+  return parts.length ? parts.join(', ') : 'flat';
 }
 
 function aimScreen() {
-  const hole = round.holes[round.hole], player = round.players[round.turn];
-  const clubs = [...player.bag].sort((a, b) => player.yardages[b] - player.yardages[a]);
+  const { hole } = shotView, player = round.players[round.turn];
+  const lie = round.course ? round.lie : 'tee';
+  const clubs = lie === 'green' ? [] : [...player.bag].sort((a, b) => player.yardages[b] - player.yardages[a]);
+  if (lie === 'green' || lie === 'fringe') clubs.push(PUTTER.id);
   const name = el('strong'), info = el('span');
   const longer = el('button.plain', { type: 'button', 'aria-label': 'Longer club', onclick: () => pick(-1) }, '‹');
   const shorter = el('button.plain', { type: 'button', 'aria-label': 'Shorter club', onclick: () => pick(1) }, '›');
@@ -222,10 +255,15 @@ function aimScreen() {
     const i = Math.max(0, Math.min(clubs.length - 1, clubs.indexOf(shotView.club) + step));
     shotView.club = clubs[i];
     name.textContent = clubById(shotView.club).name;
-    const need = powerNeeded(hole, player, shotView.club);
+    const need = shotView.attack ? powerNeeded(hole, player, shotView.club) : 1;
     shotView.need = need;
-    info.textContent = `${player.yardages[shotView.club]} yd carry, ${need === null ? 'won’t reach' : `swing ${Math.round(need * 100)}%`}`;
-    reach = Math.min(player.yardages[shotView.club] * YARD, hole.distance * 1.25);
+    if (putting()) {
+      info.textContent = `${formatLeft(hole.distance)}, ${readGreen(hole)}`;
+      reach = hole.distance;
+    } else {
+      info.textContent = `${player.yardages[shotView.club]} yd carry, ${need === null ? 'won’t reach' : `swing ${Math.round(need * 100)}%`}`;
+      reach = Math.min(player.yardages[shotView.club] * YARD, hole.distance * 1.25);
+    }
     longer.disabled = i === 0;
     shorter.disabled = i === clubs.length - 1;
   }
@@ -233,11 +271,11 @@ function aimScreen() {
   show(hud(), el('div.gap'),
     el('div.tray', {},
       el('div.club', {}, longer, el('div', { 'aria-live': 'polite' }, name, info), shorter),
-      el('button.big', { type: 'button', onclick: () => { stopAiming(); sound.unlock(); if (round.mode === 'phone') phoneScreen(); else thumbScreen(); } }, 'Swing'),
-      el('p.hint', {}, 'Drag across the hole to aim.')));
+      el('button.big', { type: 'button', onclick: () => { stopAiming(); sound.unlock(); if (round.mode === 'phone') phoneScreen(); else thumbScreen(); } }, putting() ? 'Putt' : 'Swing'),
+      el('p.hint', {}, putting() ? 'Drag to aim. The dashes drift downhill.' : 'Drag across the hole to aim.')));
   pick(0);
   const marks = marksOnHole();
-  frame = () => scene.draw({ camera: scene.teeCamera(shotView.aim), ball: { x: 0, y: 0, z: 0 }, aim: { angle: shotView.aim, reach }, marks });
+  frame = () => scene.draw({ camera: cameraBehind(shotView.aim), ball: { x: 0, y: 0, z: 0 }, aim: { angle: shotView.aim, reach }, marks, putting: putting() });
   startAiming();
 }
 
@@ -247,8 +285,9 @@ function startAiming() {
   canvas.onpointermove = (e) => {
     if (!dragFrom) return;
     // The scene follows the finger, as if you were turning your head.
-    const perPixel = 1 / scene.teeCamera(0).f;
-    shotView.aim = Math.max(-0.6, Math.min(0.6, dragFrom.aim - (e.clientX - dragFrom.x) * perPixel));
+    const perPixel = 1 / cameraBehind(0).f;
+    const most = round.course ? 1.2 : 0.6;
+    shotView.aim = Math.max(-most, Math.min(most, dragFrom.aim - (e.clientX - dragFrom.x) * perPixel));
   };
   canvas.onpointerup = canvas.onpointercancel = () => { dragFrom = null; };
 }
@@ -258,6 +297,8 @@ function stopAiming() {
 }
 
 // ---------- thumb swing ----------
+
+const PUTT_FACE = 0.35;
 
 function thumbScreen() {
   const player = round.players[round.turn];
@@ -282,12 +323,14 @@ function thumbScreen() {
   hint.style.margin = '10px auto 12px';
   show(hud(), el('div.gap'), tray);
 
-  const camera = scene.teeCamera(shotView.aim), marks = marksOnHole();
+  const camera = cameraBehind(shotView.aim), marks = marksOnHole();
   let finished = false;
   const finish = (result) => {
     if (!result || finished) return;
     finished = true;
-    sound.strike(result.power);
+    // A putter face barely twists, so the same miss costs far less on the green.
+    if (putting()) result.face *= PUTT_FACE;
+    sound.strike(putting() ? 0.1 : result.power);
     flyShot(result);
   };
   const tap = () => {
@@ -303,7 +346,7 @@ function thumbScreen() {
     const result = swing.update(seconds());
     mark.style.left = at(Math.max(-ZERO, swing.marker));
     if (swing.power !== null) { set.hidden = false; set.style.left = at(swing.power); button.textContent = 'Strike'; }
-    scene.draw({ camera, ball: { x: 0, y: 0, z: 0 }, marks });
+    scene.draw({ camera, ball: { x: 0, y: 0, z: 0 }, marks, putting: putting() });
     finish(result);
   };
 }
@@ -317,8 +360,8 @@ function phoneScreen() {
     thumb: () => { round.mode = 'thumb'; thumbScreen(); },
   };
   const swings = [];
-  const camera = scene.teeCamera(shotView.aim), marks = marksOnHole();
-  frame = () => scene.draw({ camera, ball: { x: 0, y: 0, z: 0 }, marks });
+  const camera = cameraBehind(shotView.aim), marks = marksOnHole();
+  frame = () => scene.draw({ camera, ball: { x: 0, y: 0, z: 0 }, marks, putting: putting() });
 
   const warmUp = () => phoneSwing({
     ...common,
@@ -340,24 +383,42 @@ function phoneScreen() {
     ...common,
     title: clubById(shotView.club).name,
     detail: shotView.need ? `Swing about ${Math.round(shotView.need * 100)}%.` : 'Give it everything.',
+    sample: () => randomFake(player.hand, Math.max(0.3, Math.min(1, shotView.need || 1))),
     waitForRaise: true,
     onswing: (swing) => flyShot(toShot(swing, player.swing, state.forgiveness)),
   });
-  if (player.swing) real(); else warmUp();
+  const stroke = () => phoneSwing({
+    ...common,
+    title: 'Putter',
+    detail: `${formatLeft(shotView.hole.distance)}, ${readGreen(shotView.hole)}. Make the stroke you’d make for real.`,
+    settings: PUTT_SETTINGS,
+    sample: () => samplePutt(player.hand, shotView.hole.distance),
+    waitForRaise: true,
+    onswing: (swing) => flyShot(toPutt(swing, state.forgiveness)),
+  });
+  if (putting()) stroke(); else if (player.swing) real(); else warmUp();
+}
+
+/** A made-up stroke of about the right pace for this putt. */
+function samplePutt(hand, distance) {
+  const turn = (puttSpeed(distance * 1.1) / PUTT_PACE) * (0.93 + Math.random() * 0.14);
+  const down = 0.35;
+  return { hand, down, back: 0.7, length: ((turn * down) / 2) / DEG, roll: 0, face: (Math.random() - 0.5) * 3, noise: 0.02, seed: Math.floor(Math.random() * 1e5) };
 }
 
 // ---------- ball in the air ----------
 
 function flyShot(swing) {
-  const hole = round.holes[round.hole], player = round.players[round.turn];
+  const { hole } = shotView, player = round.players[round.turn];
+  const isPutt = putting();
   const shot = playShot(hole, player, shotView.club, swing, shotView.aim);
   shot.swing = swing;
   const points = shot.flight.points, total = points.at(-1).t;
   const marks = marksOnHole();
-  const from = scene.teeCamera(shotView.aim);
+  const from = cameraBehind(shotView.aim);
   const smooth = (k) => { const c = Math.max(0, Math.min(1, k)); return c * c * (3 - 2 * c); };
   const began = seconds();
-  let i = 0, landed = false, ended = false, eye = null;
+  let i = 0, landed = isPutt, ended = false, eye = null;
 
   show(hud(), el('div.gap'));
   const skip = () => { i = points.length - 1; };
@@ -368,10 +429,10 @@ function flyShot(swing) {
     while (i < points.length - 1 && points[i + 1].t <= t) i++;
     const ball = points[i];
     // The camera moves to the green over the second half of the flight.
-    const k = smooth((ball.t / shot.flight.flightTime - 0.42) / 0.5);
+    const k = isPutt ? 0 : smooth((ball.t / shot.flight.flightTime - 0.42) / 0.5);
     const target = scene.greenCamera(ball);
     eye = eye ? Scene.blend(eye, target, 0.12) : target;
-    scene.draw({ camera: Scene.blend(from, eye, k), ball: shot.holed && i === points.length - 1 ? null : ball, trail: points.slice(0, i + 1).filter((_, n) => n % 3 === 0 || n === i), marks });
+    scene.draw({ camera: Scene.blend(from, eye, k), ball: shot.holed && i === points.length - 1 ? null : ball, trail: points.slice(0, i + 1).filter((_, n) => n % 3 === 0 || n === i), marks, putting: isPutt });
     if (!landed && ball.t >= shot.flight.flightTime) { landed = true; shot.lie === 'water' && total - ball.t < 0.05 ? sound.splash() : sound.land(); }
     if (!ended && i === points.length - 1) {
       ended = true;
@@ -383,7 +444,7 @@ function flyShot(swing) {
 }
 
 function describe(shot) {
-  const hole = round.holes[round.hole];
+  const { hole } = shotView;
   if (shot.holed) return 'Hole in one.';
   if (shot.lie === 'water') return `In the water, so it counts as ${formatMiss(MAX_MISS)}.`;
   const { rest } = shot.flight;
@@ -396,8 +457,12 @@ function describe(shot) {
   return `${where}${parts.length ? `, ${parts.join(' and ')}` : ''}.${cap}`;
 }
 
-function describeSwing({ power, face, path, tempo }) {
+function describeSwing({ clubId, launch, swing: { power, face, path, tempo } }) {
   const way = (v) => `${Math.round(Math.abs(v))}° ${v > 0 ? 'right' : 'left'}`;
+  if (clubId === PUTTER.id) {
+    const off = Math.abs(face) < 0.25 ? 'square' : `${Math.abs(face).toFixed(1)}° ${face > 0 ? 'right' : 'left'}`;
+    return `Pace for ${formatLeft((launch.speed ** 2 / puttSpeed(1) ** 2))} on the flat, face ${off}.`;
+  }
   const parts = [`${Math.round(power * 100)}% swing`, `face ${Math.round(Math.abs(face)) === 0 ? 'square' : way(face)}`];
   if (Math.round(Math.abs(path)) > 0) parts.push(`path ${way(path)}`);
   if (tempo) parts.push(`tempo ${tempo.toFixed(1)} to 1`);
@@ -405,19 +470,65 @@ function describeSwing({ power, face, path, tempo }) {
 }
 
 function shotResult(shot) {
-  // Describe the shot before recording it, because recording moves the round on to the next hole.
-  const head = hud();
-  const story = `${describe(shot)} ${describeSwing(shot.swing)}`;
-  recordShot(round, shot);
-  const next = round.done ? 'See results' : round.players.length > 1 ? `Pass to ${round.players[round.turn].name}` : 'Next shot';
+  // Describe the shot before recording it, because recording moves the round on.
+  const head = hud(), hand = round.players[round.turn].hand;
+  let title, story, next;
+  if (round.course) {
+    [title, story, next] = courseResult(shot);
+  } else {
+    title = shot.holed ? 'Holed it!' : shot.lie === 'water' ? 'Splash' : formatMiss(shot.toPin);
+    story = describe(shot);
+    recordShot(round, shot);
+    next = round.done ? 'See results' : round.players.length > 1 ? `Pass to ${round.players[round.turn].name}` : 'Next shot';
+  }
   show(head, el('div.gap'),
     el('div.tray', { role: 'status' },
-      el('div.result', {}, shot.holed ? 'Holed it!' : shot.lie === 'water' ? 'Splash' : formatMiss(shot.toPin)),
-      el('p', {}, story),
+      el('div.row', { style: 'align-items:flex-start' },
+        el('div', { style: 'flex:1' }, el('div.result', {}, title), el('p', {}, `${story} ${describeSwing(shot)}`)),
+        shot.swing.arc && swingArc(shot.swing.arc, hand)),
       el('button.big', { type: 'button', onclick: nextTurn }, next)));
 }
 
+/** Counts the stroke and returns [title, story, button]. */
+function courseResult(shot) {
+  const hole = round.holes[round.hole], player = round.players[round.turn];
+  const out = takeShot(round, shotView.hole, shot);
+  const several = round.players.length > 1;
+  if (!out.finished) {
+    if (out.penalty) return ['Splash', `One penalty stroke. You drop ${formatLeft(out.left)} from the pin.`, 'Next shot'];
+    const where = { fairway: 'On the fairway', green: 'On the green', fringe: 'On the fringe', bunker: 'In the sand', rough: 'In the rough', tee: 'Still on the tee' }[shot.lie];
+    return [`${formatLeft(out.left)} left`, `${where}.`, shot.lie === 'green' ? 'Putt' : 'Next shot'];
+  }
+  const next = round.done ? 'See scorecard' : several ? `Pass to ${round.players[round.turn].name}` : 'Next hole';
+  const who = several ? `${player.name} takes` : 'That’s';
+  const story = out.pickedUp ? `${who} ${out.strokes}, the most a hole can cost.` : `${out.gimme ? 'Close enough to pick up. ' : ''}${who} ${out.strokes} on a par ${hole.par}.`;
+  return [out.pickedUp ? 'Picked up' : scoreName(out.strokes, hole.par), story, next];
+}
+
+function courseScreen() {
+  const table = leaderboard(round);
+  const solo = table.length === 1, tied = !solo && table[0].total === table[1].total;
+  const heading = solo ? `${table[0].total}, ${formatToPar(table[0].toPar)}` : tied ? 'It’s a tie' : `${table[0].player.name} wins`;
+  const par = round.holes.reduce((a, h) => a + h.par, 0);
+  show(el('div.page', {},
+    el('h1', {}, heading),
+    el('p', {}, solo ? `Par is ${par}.` : `Fewest strokes wins. Par is ${par}.`),
+    el('div.scroll', {}, el('table.card', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Hole'), el('th', {}, 'Yards'), el('th', {}, 'Par'), table.map((r) => el('th', {}, r.player.name)))),
+      el('tbody', {}, round.holes.map((hole, i) => el('tr', {},
+        el('td', {}, hole.name), el('td', {}, String(Math.round(hole.length / YARD))), el('td', {}, String(hole.par)),
+        table.map((r) => el('td', {}, String(r.strokes[i])))))),
+      el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), el('td'), el('td', {}, String(par)), table.map((r) => el('td', {}, `${r.total}`)))))),
+    againButtons()));
+  frame = null;
+}
+
+const againButtons = () => el('div', { style: 'display:grid;gap:12px;margin-top:26px' },
+  el('button.big', { type: 'button', onclick: startRound }, 'Play again'),
+  el('button.plain', { type: 'button', onclick: homeScreen }, 'Change players or settings'));
+
 function resultsScreen() {
+  if (round.course) return courseScreen();
   const table = standings(round);
   const solo = table.length === 1;
   const tied = !solo && table[0].total === table[1].total;
@@ -433,9 +544,7 @@ function resultsScreen() {
         el('td', {}, String(i + 1)), el('td', {}, String(Math.round(hole.distance / YARD))),
         table.map((r) => el('td', {}, cell(round.shots[r.index][i])))))),
       el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), el('td'), table.map((r) => el('td', {}, formatMiss(r.total))))))),
-    el('div', { style: 'display:grid;gap:12px;margin-top:26px' },
-      el('button.big', { type: 'button', onclick: startRound }, 'Play again'),
-      el('button.plain', { type: 'button', onclick: homeScreen }, 'Change players or settings'))));
+    againButtons()));
   frame = null;
 }
 

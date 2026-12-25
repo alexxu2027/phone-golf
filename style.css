@@ -110,3 +110,8 @@ input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--pencil); f
 .swing[data-mood=hit] { background: var(--paper); color: var(--ink); }
 [hidden] { display: none !important; }
 .plain[disabled] { opacity: .5; }
+.arc { width: 104px; flex: none; }
+.arc svg { display: block; width: 100%; }
+.seg button { padding: 4px 6px; line-height: 1.2; }
+.hud { text-shadow: 0 0 10px #f3dfbf, 0 0 10px #f3dfbf, 0 0 3px #f3dfbf; }
+.hud svg { filter: drop-shadow(0 0 5px #f3dfbf); }

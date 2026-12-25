@@ -1,6 +1,6 @@
 # Phone Golf
 
-A phone game for passing the time: closest to the pin, with your own clubs and yardages. The phone is both the screen and the club.
+A phone game for passing the time: closest to the pin or a three-hole course, with your own clubs and yardages. The phone is both the screen and the club.
 
 Run it on this computer with `npm start`, then open http://localhost:5173. Run the tests with `npm test`. There is nothing to install.
 
@@ -9,8 +9,9 @@ Run it on this computer with `npm start`, then open http://localhost:5173. Run t
 | `src/flight.js` | Ball flight, bounce and roll |
 | `src/clubs.js` | Clubs, yardages, and turning a swing into launch numbers |
 | `src/game.js` | Holes, wind, scoring, club advice |
+| `src/course.js` | The three holes, strokes, and the scorecard |
 | `src/thumb.js` | The three-tap thumb swing |
-| `src/swing.js` | Reads a swing from phone motion |
+| `src/swing.js` | Reads a swing or putt from phone motion |
 | `src/motion.js` | Gets motion readings from the browser |
 | `src/fake-swing.js` | Made-up swings with known answers, for tests and trying the game on a computer |
 | `src/phone.js` | Safety note, locked swing screen, swing test |
@@ -20,4 +21,4 @@ Run it on this computer with `npm start`, then open http://localhost:5173. Run t
 
 ## Playing on a phone
 
-Phones only share motion readings with a secure (https) page, so the game has to be hosted before **Phone as club** works there. On a computer, that mode offers sample swings instead. Use a wrist strap for real swings.
+Phones only share motion readings with a secure (https) page, so **Phone as club** only works there on the published site: https://alexxu2027.github.io/phone-golf/. On a computer, that mode offers sample swings instead. Use a wrist strap for real swings.

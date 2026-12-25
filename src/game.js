@@ -1,6 +1,6 @@
 // Closest to the pin: hole generation, wind, scoring, club advice.
-import { simulate, YARD, MPH } from './flight.js';
-import { launchFor, clubById } from './clubs.js';
+import { simulate, putt, puttSpeed, YARD, MPH, DEG } from './flight.js';
+import { launchFor, clubById, PUTTER } from './clubs.js';
 
 export const MAX_MISS = 50 * YARD; // the most one bad shot can cost
 
@@ -15,7 +15,7 @@ export function random(seed) {
   };
 }
 
-const between = (r, lo, hi) => lo + r() * (hi - lo);
+export const between = (r, lo, hi) => lo + r() * (hi - lo);
 
 /** Hole distances every player in the group can reach without needing their longest club. */
 export function distanceRange(players) {
@@ -82,21 +82,52 @@ function inEllipse(e, x, y, grow = 0) {
 
 export function surfaceOf(hole) {
   return (x, y) => {
-    if (inEllipse(hole.green, x, y)) return 'green';
+    if (hole.green && inEllipse(hole.green, x, y)) return 'green';
     if (hole.bunkers.some((b) => inEllipse(b, x, y))) return 'bunker';
     if (hole.water && inEllipse(hole.water, x, y)) return 'water';
-    if (inEllipse(hole.green, x, y, 2.5)) return 'fringe';
+    if (hole.green && inEllipse(hole.green, x, y, 2.5)) return 'fringe';
+    if (hole.fairway && nearLine(hole.fairway.line, x, y) <= hole.fairway.half) return 'fairway';
+    if (hole.tee && Math.hypot(x - hole.tee.x, y - hole.tee.y) < 3) return 'tee';
     return 'rough';
   };
 }
 
-/** Plays one shot. swing is { power, face, path }; aim is radians right of the pin. */
+function nearLine(line, x, y) {
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const k = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(x - a.x - dx * k, y - a.y - dy * k));
+  }
+  return best;
+}
+
+// Share of the usual ball speed and spin that a poor lie leaves you with.
+const LIES = { rough: { speed: 0.92, spin: 0.7 }, bunker: { speed: 0.82, spin: 0.85 } };
+
+/** Plays one shot. swing is { power, face, path }; aim is radians right of straight ahead. */
 export function playShot(hole, player, clubId, swing, aim = 0) {
-  const launch = launchFor(clubById(clubId), player.yardages[clubId], swing, aim);
-  const flight = simulate(launch, { wind: hole.wind, surface: surfaceOf(hole), pin: hole.pin });
+  const env = { wind: hole.wind, surface: surfaceOf(hole), pin: hole.pin, slope: hole.slope };
+  let launch, flight;
+  if (clubId === PUTTER.id) {
+    launch = { speed: swing.speed ?? puttSpeed(swing.power * puttReach(hole)), azimuth: aim + swing.face * DEG };
+    flight = putt(launch, env);
+  } else {
+    launch = launchFor(clubById(clubId), player.yardages[clubId], swing, aim);
+    const lie = LIES[hole.lie];
+    if (lie) { launch.speed *= lie.speed; launch.spin *= lie.spin; }
+    flight = simulate(launch, env);
+  }
   const toPin = Math.hypot(flight.rest.x - hole.pin.x, flight.rest.y - hole.pin.y);
   const miss = flight.holed ? 0 : flight.lie === 'water' ? MAX_MISS : Math.min(MAX_MISS, toPin);
   return { clubId, launch, flight, toPin, miss, lie: flight.lie, holed: flight.holed };
+}
+
+/** How far a full thumb stroke rolls on a flat green: a round number of feet with room to spare. */
+export function puttReach(hole) {
+  const feet = Math.hypot(hole.pin.x, hole.pin.y) / 0.3048;
+  return ([6, 12, 20, 35, 60, 100].find((f) => f >= feet * 1.25) ?? feet * 1.4) * 0.3048;
 }
 
 /** The club that finishes closest with a normal straight swing, wind included. */
@@ -113,7 +144,8 @@ export function suggestClub(hole, player) {
 
 /** How hard to swing this club to finish pin high, as a share of a normal full swing. */
 export function powerNeeded(hole, player, clubId) {
-  let lo = 0.2, hi = 1.2;
+  if (clubId === PUTTER.id) return Math.hypot(hole.pin.x, hole.pin.y) / puttReach(hole);
+  let lo = 0.1, hi = 1.2;
   const long = (power) =>
     playShot({ ...hole, water: null, bunkers: [] }, player, clubId, { power, face: 0, path: 0 }).flight.rest.y - hole.pin.y;
   if (long(hi) < 0) return null;

@@ -25,11 +25,13 @@ export const CLUBS = [
   { id: 'LW', name: 'Lob wedge', carry: 63, launch: 34, spin: 9300, spinLoft: 56, faceShare: 0.64 },
 ];
 
-export const MAX_CLUBS = 14;
+// Everyone carries a putter; it isn't one of the clubs you pick.
+export const PUTTER = { id: 'PT', name: 'Putter' };
+export const MAX_CLUBS = 13; // the putter makes 14
 export const CARRY_LIMITS = [20, 380];
 export const DEFAULT_BAG = ['D', '3W', '5W', '4H', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW'];
 
-const byId = new Map(CLUBS.map((c) => [c.id, c]));
+const byId = new Map([...CLUBS, PUTTER].map((c) => [c.id, c]));
 export const clubById = (id) => byId.get(id);
 
 /**

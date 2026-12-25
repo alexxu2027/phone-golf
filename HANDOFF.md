@@ -3,12 +3,13 @@
 ## Done
 - **Step 1:** bag setup, ball flight, closest to the pin (1 to 4 players), thumb swing.
 - **Step 2:** phone swing reading, three warm-up swings per player, swing test page that saves recordings as CSV.
-
+- **Step 3:** three original holes (par 4, 3 and 5) with putting, for 1 to 4 players.
+- **Swing arc:** a drawing of the swing next to each full phone shot.
 - **Published:** https://alexxu2027.github.io/phone-golf/ (public repo, GitHub Pages from `main`).
 
 ## Checked
 - Unit tests (`npm test`), and rounds in desktop Chrome at iPhone size, with thumb, sample and simulated-sensor swings.
-- Swing reader against real golf swings from a wrist sensor and motion capture: see `docs/testing.md`.
+- Swing reader against real golf swings from a wrist sensor and motion capture, and real putts from a putter sensor: see `docs/testing.md`.
 
 ## Not checked
 - **No real phone and no swing made with a phone.**
@@ -16,9 +17,10 @@
 
 ## Guesses to tune with real phone swings
 - `SETTINGS` in `src/swing.js`, chosen on one golfer's wrist data.
+- `PUTT_SETTINGS` and `PUTT_PACE` in `src/swing.js`: how strokes are read and how far they roll.
+- `PUTT_FACE` in `src/main.js`, green speed in `src/flight.js`, and `GIMME` in `src/course.js` (putts within 0.75 m are picked up for one more stroke).
 - `FORGIVENESS` in `src/swing.js`: how much of a crooked face reaches the ball.
 
 ## Next
 - Alex: strap the phone on, open the swing test, make five similar swings, and save the recordings.
-- **Step 3:** three original holes with putting. Not started; needs Alex's go. Putting needs its own swing settings.
 - **Step 4:** tune with real swings.

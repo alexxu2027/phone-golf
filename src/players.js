@@ -10,7 +10,7 @@ export function newPlayer(name = '') {
 
 const initial = () => {
   const p = newPlayer('Player 1');
-  return { players: [p], playing: [p.id], holes: 5, wind: 'breezy', mode: 'thumb', forgiveness: 'normal' };
+  return { players: [p], playing: [p.id], holes: 5, wind: 'breezy', game: 'pin', mode: 'thumb', forgiveness: 'normal' };
 };
 
 export function load() {

@@ -16,8 +16,9 @@ export async function keepAwake(on) {
 }
 document.addEventListener('visibilitychange', () => { if (wantLock && document.visibilityState === 'visible') keepAwake(true); });
 
-const randomFake = (hand) => ({
-  hand, down: 0.27 * (0.95 + Math.random() * 0.12), back: 0.75 + Math.random() * 0.15,
+/** A made-up swing. Less power means a shorter, slower one. */
+export const randomFake = (hand, power = 1) => ({
+  hand, length: 190 * Math.sqrt(power), down: (0.27 / Math.sqrt(power)) * (0.95 + Math.random() * 0.12), back: 0.75 + Math.random() * 0.15,
   face: (Math.random() - 0.5) * 12, path: (Math.random() - 0.5) * 6, noise: 0.1, seed: Math.floor(Math.random() * 1e5),
 });
 
@@ -42,8 +43,8 @@ export function beforeYouSwing({ show, next, back }) {
  * Locks the screen and waits for one swing. Only the Cancel button at the top edge, away from the
  * grip, does anything. onswing gets the measured swing.
  */
-export function phoneSwing({ show, motion, access, hand, title, detail, onswing, back, thumb, waitForRaise = false }) {
-  const reader = new SwingReader({ hand });
+export function phoneSwing({ show, motion, access, hand, title, detail, onswing, back, thumb, waitForRaise = false, settings = {}, sample = () => randomFake(hand) }) {
+  const reader = new SwingReader({ hand, settings });
   const status = el('div.status', { role: 'status' }, reader.hint);
   const extra = el('div.extra');
   const page = el('div.swing', {},
@@ -54,13 +55,16 @@ export function phoneSwing({ show, motion, access, hand, title, detail, onswing,
   show(page);
 
   let measured = null, raisedFor = 0, previous = null, lastPose = null;
-  const check = setTimeout(() => {
-    if (motion.live && access === 'granted') return;
+  let check = setTimeout(offerHelp, 1200);
+
+  /** Without sensors, offer a made-up swing or the thumb swing instead. */
+  function offerHelp() {
+    if (measured || (motion.live && access === 'granted')) return;
     extra.replaceChildren(
       el('p', {}, problem(access)),
-      el('button.big', { type: 'button', onclick: () => { extra.replaceChildren(); motion.playFake(randomFake(hand)); } }, 'Use a sample swing'),
+      el('button.big', { type: 'button', onclick: () => { extra.replaceChildren(); motion.playFake(sample()); check = setTimeout(offerHelp, 5000); } }, 'Use a sample swing'),
       el('button.plain', { type: 'button', onclick: () => leave(thumb) }, 'Swing with your thumb'));
-  }, 1200);
+  }
 
   function leave(then) {
     clearTimeout(check);
@@ -102,6 +106,22 @@ export function phoneSwing({ show, motion, access, hand, title, detail, onswing,
     if (reader.state === 'set') say('Swing', 'set');
     else if (reader.state === 'waiting') say(reader.hint);
   };
+}
+
+/** The shape of the swing, seen face-on. Turning only: the phone can't tell where the hands went. */
+export function swingArc({ back, down, through }, hand) {
+  const flip = hand === 'left' ? -1 : 1;
+  const line = (points) => points.map(([x, y]) => `${(x * flip * 50).toFixed(1)},${(-y * 50).toFixed(1)}`).join(' ');
+  const box = el('div.arc');
+  const [hx, hy] = line([through[0]]).split(',');
+  box.innerHTML = `<svg viewBox="-56 -56 112 112" role="img" aria-label="Your swing seen face-on: backswing in grey, downswing in yellow">
+    <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <polyline points="${line(through)}" stroke="#35564a" stroke-width="2.5"/>
+      <polyline points="${line(back)}" stroke="#8aa396" stroke-width="2.5"/>
+      <polyline points="${line(down)}" stroke="#ffd23f" stroke-width="3.5"/>
+      <line x1="0" y1="0" x2="${hx}" y2="${hy}" stroke="#fffdf3" stroke-width="1.5"/>
+    </g><circle cx="${hx}" cy="${hy}" r="3.5" fill="#fffdf3"/></svg>`;
+  return box;
 }
 
 /** Swing test: live numbers, how repeatable swings are, and recordings to save for tuning. */
@@ -160,7 +180,7 @@ export function swingLab({ show, motion, access, players, back }) {
   async function saveLogs() {
     const lines = ['# app=phone-golf', `# hand=${hand}`, `# device=${navigator.userAgent}`, '# kind o: orientation in degrees. kind m: rotation rate in degrees/s, acceleration in m/s^2', `swing,${LOG_COLUMNS}`];
     for (const { index, swing, rows } of logs) {
-      lines.push(`# swing ${index}: ${JSON.stringify(swing)}`);
+      lines.push(`# swing ${index}: ${JSON.stringify({ ...swing, arc: undefined })}`);
       for (const row of rows) lines.push([index, ...row.map((v) => (typeof v === 'number' ? Number(v.toFixed(5)) : v ?? ''))].join(','));
     }
     const name = `phone-golf-swings-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.csv`;

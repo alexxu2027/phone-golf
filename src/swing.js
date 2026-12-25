@@ -8,21 +8,28 @@ import { dot, cross, scale, add, length, unit, lerp, multiply, conjugate, rotate
 
 const DEG = Math.PI / 180;
 const SHAFT = [0, 1, 0]; // the phone's long axis, toward its top edge
-const TAKEAWAY = 4; // degrees from address that count as having left the ball
 
 // Chosen using 42 real strokes from a golfer's wrist sensor; see docs/testing.md.
 export const SETTINGS = {
   stillSpeed: 0.7, // rad/s: slower than this counts as holding still
   holdTime: 0.4, // seconds of stillness before "set"
   startSpeed: 1.2, // rad/s: faster than this starts the swing
+  startAngle: 15, // degrees: so does moving this far, however slowly
   minBackswing: 25, // degrees the club must travel back
   minImpactSpeed: 3, // rad/s through the ball; slower is a waggle
   waggleReturn: 15, // degrees: a waggle that comes back this close to address keeps you set
   waggleSettle: 0.05, // seconds of stillness that end a waggle
   giveUp: 0.7, // stillness that ends an unfinished swing; a pause at the top is shorter than this
   maxDuration: 6,
+  takeaway: 4, // degrees from address that count as having left the ball
   settle: 0.12, // seconds of follow-through to collect before measuring
   gap: 0.08, // a hole in the data longer than this makes the swing unreliable
+};
+
+// Putts are far smaller and slower. Chosen using 23 real putts from a sensor on the putter shaft.
+export const PUTT_SETTINGS = {
+  stillSpeed: 0.2, holdTime: 0.35, startSpeed: 0.3, startAngle: 1, minBackswing: 2.5, minImpactSpeed: 0.35,
+  waggleReturn: 1.5, waggleSettle: 0.25, giveUp: 1, takeaway: 0.6,
 };
 
 /**
@@ -82,7 +89,7 @@ export class SwingReader {
 
     if (!still) {
       this.stillSince = null;
-      if (this.state === 'set') return this.speed >= s.startSpeed ? this.begin() : null;
+      if (this.state === 'set') return this.speed >= s.startSpeed || degreesBetween(this.lastStill.q, q) >= s.startAngle ? this.begin() : null;
       this.hint = 'Hold still.';
       return null;
     }
@@ -165,6 +172,7 @@ export class SwingReader {
   }
 }
 
+const degreesBetween = (a, b) => (2 * Math.acos(Math.min(1, Math.abs(multiply(conjugate(a), b)[0])))) / DEG;
 const upIn = (q) => rotate(conjugate(q), [0, 0, 1]);
 
 /** Everything about the swing at the instant the club passes the ball. Angles in degrees, + is right of target. */
@@ -192,7 +200,7 @@ function measure(track, hit, frame, s) {
   while (top > 0 && turning(top) > 0) top--;
   // The takeaway is when the club last left the ball, so a waggle or forward press isn't counted.
   let start = top;
-  while (start > 0 && track[start].away > TAKEAWAY) start--;
+  while (start > 0 && track[start].away > s.takeaway) start--;
 
   const impactTime = a.t + dt * k;
   const backswing = track[top].t - track[start].t, downswing = impactTime - track[top].t;
@@ -209,7 +217,14 @@ function measure(track, hit, frame, s) {
     tempo: downswing > 0 ? backswing / downswing : 0,
     impactTime,
     issues,
+    arc: drawArc(track.slice(start), top - start, hit - start, frame),
   };
+}
+
+/** Where the clubhead went around the hands, seen face-on: [toward target, up], hands at 0,0. */
+function drawArc(track, top, hit, frame) {
+  const points = track.map((r) => [dot(r.shaft, frame.target), dot(r.shaft, frame.up)].map((v) => Math.round(v * 1000) / 1000));
+  return { back: points.slice(0, top + 1), down: points.slice(top, hit + 1), through: points.slice(hit) };
 }
 
 const median = (values) => {
@@ -237,6 +252,17 @@ export function toShot(swing, normal, forgiveness = 'normal') {
     face: limit((swing.face - normal.face) * k),
     path: limit((swing.path - normal.path) * k),
     tempo: swing.tempo,
+    arc: swing.arc,
     source: 'phone',
   };
+}
+
+// Ball speed (m/s) for each rad/s the phone turns through the ball: a putter head about 1.25 m from the
+// pivot, and a ball that leaves about 1.6 times faster than the head. A starting guess until tuned.
+export const PUTT_PACE = 2;
+
+/** Turns a measured stroke into a putt. Path is ignored: it barely matters for putts and is the noisier reading. */
+export function toPutt(swing, forgiveness = 'normal') {
+  const k = FORGIVENESS[forgiveness] ?? FORGIVENESS.normal;
+  return { speed: swing.speed * PUTT_PACE, power: 0.2, face: Math.max(-15, Math.min(15, swing.face * k)), path: 0, tempo: swing.tempo, source: 'phone' };
 }

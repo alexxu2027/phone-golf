@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SwingReader, addressFrame, learnNormal, toShot } from '../src/swing.js';
+import { SwingReader, addressFrame, learnNormal, toShot, toPutt, PUTT_SETTINGS } from '../src/swing.js';
 import { advance } from '../src/quat.js';
 import { fakeSwing, trueAnswer } from '../src/fake-swing.js';
 
@@ -116,4 +116,24 @@ test('creeping slowly away from the ball before swinging is handled', () => {
   const from = samples.at(-1);
   for (const x of swing.filter((y) => y.t > 1.25)) samples.push({ t: from.t + x.t - 1.25, q: x.q });
   assert.doesNotThrow(() => read({}, () => samples));
+});
+
+test('putts of every length are read, and longer strokes roll further', () => {
+  let last = 0;
+  for (const turn of [0.65, 0.9, 1.3, 2, 2.6]) { // rad/s: roughly 3 to 50 feet
+    const reader = new SwingReader({ settings: PUTT_SETTINGS });
+    let swing = null;
+    for (const x of fakeSwing({ down: 0.35, back: 0.7, length: ((turn * 0.35) / 2) * (180 / Math.PI), roll: 0, noise: 0.02 })) swing = reader.process(x)?.swing ?? swing;
+    assert.ok(swing, `missed ${turn}`);
+    const { speed } = toPutt(swing);
+    assert.ok(speed > last, String(turn));
+    last = speed;
+  }
+});
+
+test('the swing arc starts at the ball, comes back to it, and joins up', () => {
+  const { arc } = read().swing;
+  assert.deepEqual([arc.back.at(-1), arc.down.at(-1)], [arc.down[0], arc.through[0]]);
+  assert.ok(Math.abs(arc.back[0][0]) < 0.15 && Math.abs(arc.down.at(-1)[0]) < 0.45 && arc.down.at(-1)[1] < 0);
+  assert.ok(Math.min(...arc.back.map(([x]) => x)) < -0.7);
 });

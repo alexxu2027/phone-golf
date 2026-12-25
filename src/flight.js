@@ -21,6 +21,7 @@ const liftCoefficient = (s) => Math.min(0.32, 0.08 + 1.05 * s - 0.9 * s * s);
 
 // grip: how much backspin checks the bounce. keep: forward speed kept. roll: slowdown in m/s^2.
 const SURFACES = {
+  tee: { grip: 0.3, keep: 0.6, bounce: 0.95, roll: 1.5 },
   green: { grip: 0.38, keep: 0.6, bounce: 1, roll: 0.6 },
   fringe: { grip: 0.32, keep: 0.58, bounce: 0.95, roll: 1.4 },
   fairway: { grip: 0.3, keep: 0.6, bounce: 0.95, roll: 1.5 },
@@ -33,7 +34,7 @@ const CUP_SPEED = 1.6; // a ball rolling faster than this runs over the hole
 
 /**
  * launch: { speed m/s, launch rad, spin rpm, azimuth rad (+ right), tilt rad (+ curves right) }
- * env: { wind: {x, y} m/s, surface: (x, y) => name, pin: {x, y} }
+ * env: { wind: {x, y} m/s, surface: (x, y) => name, pin: {x, y}, slope: {x, y} rise per metre on the green }
  */
 export function simulate(launch, env = {}) {
   const wind = env.wind ?? { x: 0, y: 0 };
@@ -84,7 +85,7 @@ export function simulate(launch, env = {}) {
   const land = { x: p.x, y: p.y };
   const flightTime = t;
   const descent = Math.atan2(-v.z, Math.hypot(v.x, v.y));
-  const ground = bounceAndRoll(p, v, spin, t, surfaceAt, env.pin, points);
+  const ground = bounceAndRoll(p, v, spin, t, surfaceAt, env.pin, env.slope, points);
   return {
     points, land, apex, descent, flightTime,
     carry: Math.hypot(land.x, land.y),
@@ -94,7 +95,7 @@ export function simulate(launch, env = {}) {
   };
 }
 
-function bounceAndRoll(p, v, spin, t, surfaceAt, pin, points) {
+function bounceAndRoll(p, v, spin, t, surfaceAt, pin, slope, points) {
   for (let n = 0; n < 12; n++) {
     const name = surfaceAt(p.x, p.y);
     if (name === 'water') return { lie: 'water', holed: false };
@@ -119,24 +120,47 @@ function bounceAndRoll(p, v, spin, t, surfaceAt, pin, points) {
     }
   }
 
-  let speed = Math.hypot(v.x, v.y);
-  const dir = { x: v.x / (speed || 1), y: v.y / (speed || 1) };
-  while (speed > 0) {
+  return roll(p, v, t, { surfaceAt, pin, slope }, points);
+}
+
+/** Rolls the ball until it stops, drops or gets wet. slope is the green's rise per metre, as {x, y}. */
+function roll(p, v, t, { surfaceAt, pin, slope }, points) {
+  for (let n = 0; n < 6000; n++) {
     const name = surfaceAt(p.x, p.y);
     if (name === 'water') return { lie: 'water', holed: false };
-    const step = speed * DT;
-    if (pin && speed < CUP_SPEED && distanceToSegment(pin, p, dir, step) < CUP_RADIUS) {
+    const speed = Math.hypot(v.x, v.y);
+    const tilted = slope && (name === 'green' || name === 'fringe');
+    // A rolling ball feels 5/7 of gravity along the slope; the rest goes into its spin.
+    const pull = tilted ? { x: (-5 / 7) * G * slope.x, y: (-5 / 7) * G * slope.y } : { x: 0, y: 0 };
+    const friction = SURFACES[name].roll;
+    if (speed <= friction * DT && Math.hypot(pull.x, pull.y) < friction) break;
+    const dir = { x: v.x / (speed || 1), y: v.y / (speed || 1) };
+    if (pin && speed < CUP_SPEED && distanceToSegment(pin, p, dir, speed * DT) < CUP_RADIUS) {
       p.x = pin.x; p.y = pin.y;
       points.push({ t: t + DT, ...p });
       return { lie: 'holed', holed: true };
     }
-    p.x += dir.x * step;
-    p.y += dir.y * step;
-    speed -= SURFACES[name].roll * DT;
+    p.x += v.x * DT;
+    p.y += v.y * DT;
+    v.x += (pull.x - friction * dir.x) * DT;
+    v.y += (pull.y - friction * dir.y) * DT;
     t += DT;
     points.push({ t, ...p });
   }
   return { lie: surfaceAt(p.x, p.y), holed: false };
+}
+
+/** Ball speed that rolls this far (metres) on a flat green. */
+export const puttSpeed = (distance) => Math.sqrt(2 * SURFACES.green.roll * distance);
+
+/** Rolls a putt. speed in m/s, azimuth in radians right of straight ahead. */
+export function putt({ speed, azimuth = 0 }, env = {}) {
+  const p = { x: 0, y: 0, z: 0 };
+  const v = { x: speed * Math.sin(azimuth), y: speed * Math.cos(azimuth) };
+  const points = [{ t: 0, ...p }];
+  const end = roll(p, v, 0, { surfaceAt: env.surface ?? (() => 'green'), pin: env.pin, slope: env.slope }, points);
+  const total = Math.hypot(p.x, p.y);
+  return { points, land: { x: 0, y: 0 }, apex: 0, flightTime: 0, carry: 0, total, rest: { x: p.x, y: p.y }, ...end };
 }
 
 function distanceToSegment(q, p, dir, length) {
