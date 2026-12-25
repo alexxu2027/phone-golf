@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { YARD, putt, puttSpeed } from '../src/flight.js';
 import { DEFAULT_BAG, fillYardages, PUTTER } from '../src/clubs.js';
 import { playShot, powerNeeded, surfaceOf, random } from '../src/game.js';
-import { newCourseRound, viewFrom, planShot, takeShot, leaderboard, strokeLimit, scoreName, GIMME } from '../src/course.js';
+import { newCourseRound, viewFrom, planShot, takeShot, leaderboard, strokeLimit, scoreName, GIMME, packRound, unpackRound } from '../src/course.js';
 
 const player = (entered = {}, bag = DEFAULT_BAG) => ({ name: 'A', bag, yardages: fillYardages(entered) });
 
@@ -41,7 +41,7 @@ test('views keep every distance, and convert back to the map', () => {
 
 test('tees, pins and greens are where they should be for short and long hitters', () => {
   for (const seven of [70, 140, 185]) {
-    for (const hole of newCourseRound({ players: [player({ '7i': seven })], seed: 5 }).holes) {
+    for (const hole of newCourseRound({ players: [player({ '7i': seven })], seed: 5, count: 9 }).holes) {
       const at = surfaceOf(hole);
       assert.equal(at(hole.pin.x, hole.pin.y), 'green', hole.name);
       assert.equal(at(0, 0), 'tee', hole.name);
@@ -51,13 +51,13 @@ test('tees, pins and greens are where they should be for short and long hitters'
 });
 
 /** Plays a round following the game's advice, with some human error. */
-function playRound(p, seed, error) {
-  const round = newCourseRound({ players: [p], seed });
+function playRound(p, seed, error, setup = {}) {
+  const round = newCourseRound({ players: [p], seed, ...setup });
   const r = random(seed + 1);
   const wobble = (v) => (r() + r() + r() - 1.5) * 1.15 * v;
   let shots = 0, putts = 0;
   while (!round.done) {
-    assert.ok(++shots < 60, 'round never ends');
+    assert.ok(++shots < 130, 'round never ends');
     const { view, club, attack } = planShot(round.holes[round.hole], p, round.ball, round.lie);
     const need = attack ? powerNeeded(view, p, club) ?? 1.1 : 1;
     const isPutt = club === PUTTER.id;
@@ -75,6 +75,25 @@ test('advice gets round in a sensible score: near par when steady, well over whe
     assert.ok(steady > -4 && steady < 5, `steady ${steady}`);
     assert.ok(wild > steady, `wild ${wild} vs ${steady}`);
   }
+});
+
+test('the nine is par 36 and plays fairly from first to last', () => {
+  assert.equal(newCourseRound({ players: [player()], seed: 1, count: 9 }).holes.reduce((a, h) => a + h.par, 0), 36);
+  let sum = 0;
+  for (let s = 1; s <= 12; s++) sum += playRound(player(), s, 5, { count: 9 }).toPar;
+  assert.ok(sum / 12 > -5 && sum / 12 < 12, `average ${sum / 12}`);
+});
+
+test('a round picked up again carries on exactly where it was', () => {
+  const p = player(), round = newCourseRound({ players: [p], seed: 8, count: 9 });
+  const swing = { power: 1, face: 1, path: 0 };
+  const step = (r) => { const { view, club } = planShot(r.holes[r.hole], p, r.ball, r.lie); return takeShot(r, view, playShot(view, p, club, swing)); };
+  for (let i = 0; i < 9; i++) step(round);
+  const again = unpackRound(JSON.parse(JSON.stringify(packRound(round))));
+  assert.deepEqual([again.hole, again.ball, again.scores], [round.hole, round.ball, round.scores]);
+  assert.deepEqual(step(again), step(round));
+  assert.equal(unpackRound(null), null);
+  assert.equal(unpackRound({ layout: -1 }), null);
 });
 
 test('water costs a stroke and drops the ball on dry land short of it', () => {

@@ -1,6 +1,6 @@
 # Phone Golf
 
-A phone game for passing the time: closest to the pin or a three-hole course, with your own clubs and yardages. The phone is both the screen and the club.
+A phone game for passing the time: closest to the pin, a daily hole, or a three or nine-hole course, with your own clubs and yardages. The phone is both the screen and the club.
 
 Run it on this computer with `npm start`, then open http://localhost:5173. Run the tests with `npm test`. There is nothing to install.
 
@@ -9,7 +9,9 @@ Run it on this computer with `npm start`, then open http://localhost:5173. Run t
 | `src/flight.js` | Ball flight, bounce and roll |
 | `src/clubs.js` | Clubs, yardages, and turning a swing into launch numbers |
 | `src/game.js` | Holes, wind, scoring, club advice |
-| `src/course.js` | The three holes, strokes, and the scorecard |
+| `src/course.js` | The nine holes, strokes, the scorecard, and saving a round |
+| `src/daily.js` | Lays out the daily hole from the date |
+| `src/records.js` | Best rounds, closest shots and streaks |
 | `src/coach.js` | Explains a shot: how clean it was and what sent it off line |
 | `src/thumb.js` | The three-tap thumb swing |
 | `src/swing.js` | Reads a swing or putt from phone motion |

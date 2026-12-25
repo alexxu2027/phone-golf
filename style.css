@@ -121,3 +121,10 @@ p.fine { margin-bottom: 14px; }
 .hud svg { filter: drop-shadow(0 0 5px #f3dfbf); }
 .side { display: grid; justify-items: center; gap: 10px; }
 .map { width: 84px; height: 132px; border-radius: 12px; border: 2px solid var(--paper); box-shadow: 0 2px 8px rgba(18,38,31,.3); pointer-events: none !important; }
+.seg.two { display: grid; grid-template-columns: 1fr 1fr; }
+.seg.two button:nth-child(odd) { border-left: 0; }
+.seg.two button:nth-child(n+3) { border-top: 1.5px solid var(--line); }
+.under { margin-top: 4px; }
+.tray .under .hint { margin-top: 0; text-align: left; }
+.best { color: var(--pencil); font-weight: 600; margin-bottom: 4px; }
+.bests td { white-space: normal; }

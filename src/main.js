@@ -2,7 +2,9 @@
 import { CLUBS, MAX_CLUBS, CARRY_LIMITS, PUTTER, clubById, fillYardages } from './clubs.js';
 import { YARD, DEG, puttSpeed } from './flight.js';
 import { newRound, recordShot, standings, playShot, suggestClub, powerNeeded, formatMiss, makeHole, surfaceOf, MAX_MISS } from './game.js';
-import { newCourseRound, planShot, takeShot, leaderboard, formatToPar, scoreName } from './course.js';
+import { newCourseRound, planShot, takeShot, leaderboard, formatToPar, scoreName, packRound, unpackRound } from './course.js';
+import { dailyPlan, today } from './daily.js';
+import { noteRound, noteClosest, noteDaily, streakOn } from './records.js';
 import { load, save, newPlayer, forGame, PLAYER_COLORS } from './players.js';
 import { Scene } from './render.js';
 import { makeMap, drawMap } from './map.js';
@@ -46,8 +48,8 @@ function homeScreen() {
   scene.setHole(hole);
   frame = () => scene.draw({ camera: scene.teeCamera(Math.sin(seconds() / 9) * 0.03), ball: { x: 0, y: 0, z: 0 } });
 
-  const start = el('button.big', { type: 'button', onclick: startRound }, 'Play');
-  const refresh = () => { start.disabled = state.playing.length === 0; save(state); };
+  const start = el('button.big', { type: 'button', onclick: () => startRound() }, 'Play');
+  const refresh = () => { start.disabled = state.playing.length === 0; describeGame(); save(state); };
   const list = el('ul.players', {}, state.players.map((p) => el('li', {},
     el('label', {},
       el('input', {
@@ -61,7 +63,13 @@ function homeScreen() {
     el('button.text', { type: 'button', onclick: () => bagScreen(p), 'aria-label': `Edit ${p.name}'s bag` }, 'Edit bag'))));
 
   const strict = el('div', { hidden: state.mode !== 'phone' });
-  const count = el('div', { hidden: state.game === 'course' });
+  const count = el('div'), wind = el('div'), about = el('p.fine', { style: 'margin-top:8px' });
+  const describeGame = () => {
+    count.hidden = state.game !== 'pin';
+    wind.hidden = state.game === 'daily';
+    about.textContent = aboutGame();
+  };
+  const saved = unpackRound(state.saved);
   const option = (label, control) => el('div', {}, el('div.label', {}, label), control);
   show(el('div.page.home', {},
     el('header.home-head', {}, el('h1', {}, 'Phone Golf'), el('p', {}, 'A few shots, wherever you have a minute.')),
@@ -70,16 +78,50 @@ function homeScreen() {
         state.players.length < PLAYER_COLORS.length && el('button.text', { type: 'button', onclick: () => bagScreen(newPlayer(), true) }, 'Add player')),
       list,
       el('div.options', {},
-        option('Game', segmented([['pin', 'Closest to the pin'], ['course', 'Three holes']], state.game, (v) => { state.game = v; count.hidden = v === 'course'; refresh(); })),
+        option('Game', Object.assign(segmented([['pin', 'Closest to the pin'], ['daily', 'Daily hole'], ['course', 'Three holes'], ['nine', 'Nine holes']], state.game, (v) => { state.game = v; refresh(); }), { className: 'seg two' })), about,
         option('Swing with', segmented([['thumb', 'Thumb'], ['phone', 'Phone as club']], state.mode, (v) => { state.mode = v; strict.hidden = v !== 'phone'; refresh(); })),
         strict,
         count,
-        option('Wind', segmented([['calm', 'Calm'], ['breezy', 'Breezy'], ['windy', 'Windy']], state.wind, (v) => { state.wind = v; refresh(); }))),
-      start)));
+        wind),
+      start,
+      saved && el('button.plain', { type: 'button', style: 'width:100%;margin-top:12px', onclick: () => startRound(saved) }, `Carry on with ${saved.date ? 'the daily hole' : `hole ${saved.hole + 1} of ${saved.holes.length}`}`),
+      el('button.text', { type: 'button', style: 'display:block;margin:10px auto 0', onclick: bestsScreen }, 'Best rounds and shots'))));
+  wind.append(option('Wind', segmented([['calm', 'Calm'], ['breezy', 'Breezy'], ['windy', 'Windy']], state.wind, (v) => { state.wind = v; refresh(); })));
   count.append(option('Shots each', segmented([[3, '3'], [5, '5'], [9, '9']], state.holes, (v) => { state.holes = v; refresh(); })));
   strict.append(option('How much a crooked swing costs you', segmented([['easy', 'A little'], ['normal', 'Some'], ['real', 'All of it']], state.forgiveness, (v) => { state.forgiveness = v; refresh(); })),
     el('button.text', { type: 'button', style: 'padding-left:0;margin-top:8px', onclick: openLab }, 'Test your swing'));
   refresh();
+}
+
+const recordOf = (id) => (state.records[id] ??= {});
+const niceDate = (date) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+const inARow = (n) => (n > 1 ? `${n} days in a row` : '');
+
+function aboutGame() {
+  if (state.game === 'pin') return 'One shot at each green. Lowest total distance wins.';
+  if (state.game === 'course') return 'A par 4, a par 3 and a par 5, putting included.';
+  if (state.game === 'nine') return 'The full nine, par 36. You can leave and carry on later.';
+  const date = today(), plan = dailyPlan(date), me = state.playing.length === 1 ? state.records[state.playing[0]] : null;
+  if (me?.daily?.date === date) return `You took ${me.daily.strokes} on today’s par ${me.daily.par}. ${[inARow(me.daily.streak), 'another go is just practice'].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}.`;
+  const streak = streakOn(me, date);
+  return `${niceDate(date)}: ${plan.name}, par ${plan.par}. Everyone gets the same hole, sized to their own clubs. Your first finish counts.${streak ? ` Play today to make it ${streak + 1} days in a row.` : ''}`;
+}
+
+function bestsScreen() {
+  const rows = (p) => {
+    const r = state.records[p.id] ?? {}, list = [];
+    if (r.closest) list.push(['Closest tee shot', r.closest.left === 0 ? `Hole in one, ${r.closest.yards} yd` : `${formatMiss(r.closest.left)} from ${r.closest.yards} yd, ${clubById(r.closest.club).name}`]);
+    for (const n of [3, 5, 9]) if (r[`pin${n}`] !== undefined) list.push([`Closest to the pin, ${n} shots`, `${formatMiss(r[`pin${n}`])} average`]);
+    if (r.course !== undefined) list.push(['Three holes', `${r.course} (${formatToPar(r.course - 12)})`]);
+    if (r.nine !== undefined) list.push(['Nine holes', `${r.nine} (${formatToPar(r.nine - 36)})`]);
+    if (r.daily) list.push([`Daily hole, ${niceDate(r.daily.date)}`, [scoreName(r.daily.strokes, r.daily.par), inARow(streakOn(r, today()))].filter(Boolean).join(', ')]);
+    return list;
+  };
+  show(el('div.page', {},
+    el('div.row.spread', {}, el('h1', {}, 'Your bests'), el('button.text', { type: 'button', onclick: homeScreen }, 'Done')),
+    el('p', {}, 'Kept on this phone only. Clearing your browser’s data removes them. Sample swings don’t count.'),
+    state.players.map((p) => el('section', {}, el('h2', {}, p.name),
+      rows(p).length ? el('table.card.bests', {}, el('tbody', {}, rows(p).map(([a, b]) => el('tr', {}, el('td', {}, a), el('td', {}, b))))) : el('p', {}, 'Nothing yet. Finish a round and it shows up here.')))));
 }
 
 async function openLab() {
@@ -168,16 +210,23 @@ function bagScreen(player, isNew = false) {
 
 // ---------- a round ----------
 
-async function startRound() {
+/** Starts the chosen game, or picks up the round given. */
+async function startRound(resumed = null) {
   sound.unlock();
   let access = null;
-  if (state.mode === 'phone') {
+  const mode = resumed?.mode ?? state.mode;
+  if (mode === 'phone') {
     access = await motion.start(); // iPhones only allow asking during a tap
     keepAwake(true);
   }
   const players = state.players.filter((p) => state.playing.includes(p.id)).map(forGame);
-  round = state.game === 'course' ? newCourseRound({ players, wind: state.wind }) : newRound({ players, holes: state.holes, wind: state.wind });
-  round.mode = state.mode;
+  round = resumed ?? {
+    pin: () => newRound({ players, holes: state.holes, wind: state.wind }),
+    course: () => newCourseRound({ players, wind: state.wind }),
+    nine: () => newCourseRound({ players, wind: state.wind, count: 9 }),
+    daily: () => newCourseRound({ players, date: today() }),
+  }[state.game]();
+  round.mode = mode;
   round.access = access;
   if (round.mode === 'phone' && !state.safetySeen) {
     frame = null;
@@ -192,6 +241,19 @@ const marksOnHole = () => (round.course ? [] : round.shots).flatMap((shots, i) =
   const s = shots[round.hole];
   return s && s.lie !== 'water' ? [{ ...s.flight.rest, color: PLAYER_COLORS[i] }] : [];
 });
+
+/** Keeps a round on a course safe in case the page closes. */
+function keepRound() {
+  if (!round.course) return;
+  state.saved = round.done ? null : packRound(round);
+  save(state);
+}
+
+function leaveRound() {
+  if (!round.course && !confirm('Leave this round? It won’t be saved.')) return;
+  stopAiming();
+  homeScreen();
+}
 
 function nextTurn() {
   if (round.done) return resultsScreen();
@@ -222,11 +284,11 @@ function hud(map = null) {
   const { hole } = shotView, player = round.players[round.turn];
   const several = round.players.length > 1;
   const [number, unit] = formatLeft(Math.hypot(hole.pin.x, hole.pin.y)).split(' ');
-  const { par } = round.holes[round.hole];
+  const { par, name } = round.holes[round.hole];
   return el('div.hud', {},
     el('div', {},
       el('div.who', {}, round.course
-        ? `${several ? `${player.name}, hole` : 'Hole'} ${round.hole + 1}, par ${par}`
+        ? `${several ? `${player.name}, ` : ''}${round.date ? name : `${several ? 'hole' : 'Hole'} ${round.hole + 1}`}, par ${par}`
         : `${several ? `${player.name}, shot` : 'Shot'} ${round.hole + 1} of ${round.holes.length}`),
       el('div.yards', {}, number, el('small', {}, unit)),
       round.course && el('div.who', {}, `${LIE_NAMES[round.lie]}, stroke ${round.strokes + 1}`)),
@@ -276,7 +338,7 @@ function aimScreen() {
     el('div.tray', {},
       el('div.club', {}, longer, el('div', { 'aria-live': 'polite' }, name, info), shorter),
       el('button.big', { type: 'button', onclick: () => { stopAiming(); sound.unlock(); if (round.mode === 'phone') phoneScreen(); else thumbScreen(); } }, putting() ? 'Putt' : 'Swing'),
-      el('p.hint', {}, putting() ? 'Drag to aim. The dashes drift downhill.' : 'Drag across the hole to aim.')));
+      el('div.row.spread.under', {}, el('p.hint', {}, putting() ? 'Drag to aim. The dashes drift downhill.' : 'Drag across the hole to aim.'), el('button.text', { type: 'button', onclick: leaveRound }, 'Leave'))));
   pick(0);
   const marks = marksOnHole();
   frame = () => {
@@ -375,6 +437,7 @@ function phoneScreen() {
     title: `Warm-up ${swings.length + 1} of ${WARMUPS}`,
     detail: 'Make a normal full swing. The game learns what 100% means for you.',
     onswing: (swing) => {
+      round.sample ||= swing.fake;
       swings.push(swing);
       if (swings.length < WARMUPS) return warmUp();
       player.swing = learnNormal(swings);
@@ -393,7 +456,7 @@ function phoneScreen() {
     sample: () => randomFake(player.hand, Math.max(0.3, Math.min(1, shotView.need || 1))),
     waitForRaise: true,
     onmeasured: (swing) => ringFor(toShot(swing, player.swing, state.forgiveness)),
-    onswing: (swing) => flyShot(toShot(swing, player.swing, state.forgiveness)),
+    onswing: (swing) => { round.sample ||= swing.fake; flyShot(toShot(swing, player.swing, state.forgiveness)); },
   });
   const stroke = () => phoneSwing({
     ...common,
@@ -403,7 +466,7 @@ function phoneScreen() {
     onimpact: () => sound.putt(),
     sample: () => samplePutt(player.hand, shotView.hole.distance),
     waitForRaise: true,
-    onswing: (swing) => flyShot(toPutt(swing, state.forgiveness)),
+    onswing: (swing) => { round.sample ||= swing.fake; flyShot(toPutt(swing, state.forgiveness)); },
   });
   if (putting()) stroke(); else if (player.swing) real(); else warmUp();
 }
@@ -503,6 +566,9 @@ function shotResult(shot) {
   const swings = ((round.swings ??= {})[player.id] ??= []);
   const earlier = swings.slice(-3);
   if (shot.swing.arc) swings.push(shot.swing);
+  const record = recordOf(player.id), fromTee = shotView.attack && (!round.course || round.lie === 'tee');
+  const closest = fromTee && !round.sample && (shot.holed || shot.lie === 'green')
+    && noteClosest(record, { left: shot.holed ? 0 : shot.toPin, yards: Math.round(shotView.hole.distance / YARD), club: shotView.club });
   let title, story, next;
   if (round.course) {
     [title, story, next] = courseResult(shot);
@@ -512,8 +578,11 @@ function shotResult(shot) {
     recordShot(round, shot);
     next = round.done ? 'See results' : round.players.length > 1 ? `Pass to ${round.players[round.turn].name}` : 'Next shot';
   }
+  keepRound();
+  save(state);
   show(head, el('div.gap'),
     el('div.tray', { role: 'status' },
+      closest && el('div.best', {}, 'Your closest tee shot yet'),
       el('div.row', { style: 'align-items:flex-start' },
         el('div', { style: 'flex:1' }, el('div.result', {}, title), el('p', {}, `${story} ${coach.text}`), el('p.fine', {}, describeSwing(shot))),
         shot.swing.arc && el('div.arcs', {}, swingArc(shot.swing.arc, player.hand, earlier.map((s) => s.arc)), el('div.fine', {}, repeatability(swings.slice(-4))))),
@@ -544,6 +613,7 @@ function courseScreen() {
   show(el('div.page', {},
     el('h1', {}, heading),
     el('p', {}, solo ? `Par is ${par}.` : `Fewest strokes wins. Par is ${par}.`),
+    round.date ? dailyNews(table) : bestNews(table.map((r) => [r.player, round.count === 9 ? 'nine' : 'course', r.total]), String),
     el('div.scroll', {}, el('table.card', {},
       el('thead', {}, el('tr', {}, el('th', {}, 'Hole'), el('th', {}, 'Yards'), el('th', {}, 'Par'), table.map((r) => el('th', {}, r.player.name)))),
       el('tbody', {}, round.holes.map((hole, i) => el('tr', {},
@@ -554,8 +624,40 @@ function courseScreen() {
   frame = null;
 }
 
+/** Saves each player's score and says so when it is their best. rows: [player, kind, score] */
+function bestNews(rows, say) {
+  if (round.sample) return el('p.fine', {}, 'Sample swings don’t count toward your bests.');
+  const lines = rows.map(([player, kind, score]) => {
+    const { best, isNew, isFirst } = noteRound(recordOf(player.id), kind, score);
+    const who = rows.length > 1 ? `${player.name}: ` : '';
+    return isNew ? el('p.warn', {}, `${who}Your best yet.`) : isFirst ? null : el('p', {}, `${who}Best so far is ${say(best)}.`);
+  });
+  save(state);
+  return lines;
+}
+
+function dailyNews(table) {
+  const { name, par } = round.holes[0];
+  if (round.sample) return el('p.fine', {}, 'Sample swings don’t count for the daily hole.');
+  const lines = table.map(({ player, total }) => {
+    const record = recordOf(player.id), counted = noteDaily(record, { date: round.date, name, strokes: total, par });
+    const who = table.length > 1 ? `${player.name}: ` : '';
+    return el('p', {}, counted ? `${who}Counted for ${niceDate(round.date)}. ${inARow(record.daily.streak)}` : `${who}Practice. Your ${record.daily.strokes} from earlier is the one that counts.`);
+  });
+  save(state);
+  if (table.length > 1) return lines;
+  const mine = recordOf(table[0].player.id).daily;
+  const text = `Phone Golf, ${niceDate(round.date)}\n${name}, par ${par}: ${mine.strokes} (${scoreName(mine.strokes, par).toLowerCase()})\n${location.href.split(/[?#]/)[0]}`;
+  const button = el('button.plain', { type: 'button', style: 'margin-top:14px', onclick: async () => {
+    try {
+      if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+    } catch { /* the player closed the share sheet */ }
+  } }, 'Share your score');
+  return [...lines, button];
+}
+
 const againButtons = () => el('div', { style: 'display:grid;gap:12px;margin-top:26px' },
-  el('button.big', { type: 'button', onclick: startRound }, 'Play again'),
+  el('button.big', { type: 'button', onclick: () => startRound() }, 'Play again'),
   el('button.plain', { type: 'button', onclick: homeScreen }, 'Change players or settings'));
 
 function resultsScreen() {
@@ -569,6 +671,7 @@ function resultsScreen() {
   show(el('div.page', {},
     el('h1', {}, heading),
     el('p', {}, solo ? `Closest: ${formatMiss(table[0].best)}. Lower is better.` : 'Lowest total distance from the pin wins.'),
+    bestNews(table.map((r) => [r.player, `pin${round.holes.length}`, r.total / round.holes.length]), (v) => `a ${formatMiss(v)} average`),
     el('div.scroll', {}, el('table.card', {},
       el('thead', {}, el('tr', {}, el('th', {}, 'Shot'), el('th', {}, 'Yards'), table.map((r) => el('th', {}, r.player.name)))),
       el('tbody', {}, round.holes.map((hole, i) => el('tr', {},

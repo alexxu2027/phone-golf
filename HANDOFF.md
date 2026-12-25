@@ -3,11 +3,13 @@
 ## Done
 - **Step 1:** bag setup, ball flight, closest to the pin (1 to 4 players), thumb swing.
 - **Step 2:** phone swing reading, three warm-up swings per player, swing test page that saves recordings as CSV.
-- **Step 3:** three original holes (par 4, 3 and 5) with putting, for 1 to 4 players.
+- **Course:** nine original holes (par 36) or the first three, with putting, for 1 to 4 players. A round is saved after every shot and can be carried on later.
 - **Swing arc:** a drawing of the swing next to each full phone shot.
 - **Feel:** strike sounds that change with how clean the hit was, slow motion and a close-up near the cup, holed balls drop in, no flag in the way on short putts.
 - **Look:** a theme for each hole, raised greens, sunken bunkers, moving water, tree sprites, overhead map. The raised ground is only drawn; ball physics still treat the land as flat apart from green slope.
 - **Coaching:** one sentence after each shot names the biggest cause of the miss, found by replaying the shot with each fault removed. The last three swings show faintly behind the new one.
+- **Daily hole:** laid out from the date in `src/daily.js`, sized to the player's longest club. The first finished try counts, with a streak and a share button.
+- **Bests:** kept in the browser only. Rounds with any sample swing don't count.
 - **Published:** https://alexxu2027.github.io/phone-golf/ (public repo, GitHub Pages from `main`).
 
 ## Checked

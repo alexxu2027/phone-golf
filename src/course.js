@@ -1,10 +1,11 @@
-// Three original holes, played from tee to cup.
+// Nine original holes, played from tee to cup.
 //
 // Holes are drawn on a fixed map (metres, y up the hole from the tee). For each shot, viewFrom() turns
 // that map so the ball is at 0,0 and the target is straight ahead, which is what the rest of the game expects.
 import { YARD, MPH } from './flight.js';
 import { PUTTER } from './clubs.js';
 import { random, between, playShot, surfaceOf } from './game.js';
+import { dailyPlan, seedFor } from './daily.js';
 
 export const GIMME = 0.75; // metres: anything this close is picked up for one more stroke
 
@@ -24,6 +25,36 @@ const HOLES = [
     name: 'The Long Way Home', theme: 'evening', par: 5, line: [[0, 0], [-4, 130], [-14, 235], [14, 350], [40, 468]], fairway: [100, 435], half: 18,
     green: { rx: 13, ry: 14, turn: 0 }, bunkers: [[12, 245, 9, 5, 1.2], [23, 462, 6, 4, 1.4], [57, 474, 5, 4, 1.6]], water: [48, 372, 17, 26, -0.2],
     slope: [0.015, -0.01], pin: [0.1, 0.35],
+  },
+  {
+    name: 'Copper Row', theme: 'autumn', par: 4, line: [[0, 0], [0, 130], [-10, 230], [-42, 372]], fairway: [100, 342], half: 17,
+    green: { rx: 12, ry: 15, turn: 0.2 }, bunkers: [[19, 232, 8, 5, 0.5], [-61, 366, 5, 4, 0.4], [-24, 386, 5, 4, -0.7]],
+    slope: [-0.016, 0.008], pin: [0.3, -0.35],
+  },
+  {
+    name: 'Gorse Common', theme: 'links', par: 4, line: [[0, 0], [6, 120], [14, 215], [8, 306]], fairway: [90, 276], half: 20,
+    green: { rx: 14, ry: 11, turn: 0.4 }, bunkers: [[-14, 208, 5, 4, 0], [40, 230, 6, 4, 0.3], [-12, 298, 5, 4, 0.6], [27, 314, 4, 4, 0]],
+    slope: [0.01, 0.012], pin: [-0.4, 0.1],
+  },
+  {
+    name: 'Needle Drop', theme: 'pines', par: 3, line: [[0, 0], [0, 172]], fairway: null, half: 0,
+    green: { rx: 12, ry: 14, turn: 0.1 }, bunkers: [[-20, 166, 6, 4, 1.1], [19, 180, 6, 4, -0.8], [0, 150, 7, 3.5, 0]],
+    slope: [0.004, 0.017], pin: [0.1, 0.3],
+  },
+  {
+    name: 'Sandpiper Bend', theme: 'mist', par: 5, line: [[0, 0], [6, 140], [24, 250], [10, 380], [-30, 502]], fairway: [100, 468], half: 19,
+    green: { rx: 15, ry: 12, turn: -0.3 }, bunkers: [[52, 255, 9, 5, 1.3], [-12, 494, 6, 4, 0.3], [-46, 514, 5, 4, -0.5]], water: [-36, 385, 15, 26, 0.1],
+    slope: [-0.012, -0.008], pin: [-0.2, -0.2],
+  },
+  {
+    name: 'The Hallway', theme: 'pines', par: 4, line: [[0, 0], [0, 130], [4, 250], [-6, 386]], fairway: [105, 354], half: 14,
+    green: { rx: 12, ry: 13, turn: 0 }, bunkers: [[-25, 390, 5, 4, 1.2]],
+    slope: [0.012, 0.014], pin: [0.25, 0.25],
+  },
+  {
+    name: 'Last Call', theme: 'evening', par: 4, line: [[0, 0], [0, 130], [10, 250], [30, 406]], fairway: [100, 374], half: 17,
+    green: { rx: 14, ry: 13, turn: 0.2 }, bunkers: [[-17, 240, 8, 5, 1.4], [10, 402, 5, 4, 1.2]], water: [66, 396, 14, 20, 0],
+    slope: [0.018, 0.004], pin: [0.3, 0],
   },
 ];
 
@@ -146,17 +177,29 @@ function spotAlong(hole, ball, distance) {
 
 // ---------- the round ----------
 
-export function newCourseRound({ players, wind = 'breezy', seed = Math.floor(Math.random() * 2 ** 31) }) {
+/** count is 3 or 9 holes. With a date (2026-01-31) it is that day's one hole instead. */
+export function newCourseRound({ players, wind = 'breezy', count = 3, date = null, seed = date ? seedFor(date) : Math.floor(Math.random() * 2 ** 31) }) {
   // Built around a 215 yard driver; everyone plays the length that suits the shortest hitter.
   const longest = Math.min(...players.map((p) => Math.max(...p.bag.map((id) => p.yardages[id]))));
   const size = Math.max(0.45, Math.min(1.25, longest / 215));
   const r = random(seed);
   const round = {
-    course: true, players, seed, holes: HOLES.map((plan) => buildHole(plan, Math.floor(r() * 2 ** 31), size, wind)),
+    course: true, wind, count, date, players, seed, holes: (date ? [dailyPlan(date)] : HOLES.slice(0, count)).map((plan) => buildHole(plan, Math.floor(r() * 2 ** 31), size, wind)),
     scores: players.map(() => []), hole: 0, turn: 0, done: false,
   };
   teeOff(round);
   return round;
+}
+
+const LAYOUT = 1; // raise this when hole layouts change, so half-finished rounds on the old ones are dropped
+
+/** Everything needed to pick a round up again later. */
+export function packRound(round) {
+  const { wind, count, date, players, seed, scores, hole, turn, ball, lie, strokes, mode, sample = false } = round;
+  return { layout: LAYOUT, setup: { wind, count, date, players, seed }, progress: { scores, hole, turn, ball, lie, strokes, mode, sample } };
+}
+export function unpackRound(packed) {
+  return packed?.layout === LAYOUT ? Object.assign(newCourseRound(packed.setup), structuredClone(packed.progress)) : null;
 }
 
 function teeOff(round) {

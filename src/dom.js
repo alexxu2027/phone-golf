@@ -8,7 +8,7 @@ export function el(spec, props = {}, ...children) {
   for (const [key, value] of Object.entries(props)) {
     if (key.startsWith('on') || key in node) node[key] = value; else node.setAttribute(key, value);
   }
-  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  node.append(...children.flat(2).filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
 
