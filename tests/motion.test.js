@@ -1,28 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { upFromOrientation, AxisFinder, SteadyClock } from '../src/motion.js';
-import { fakeSwing } from '../src/fake-swing.js';
+import { fromAngles, SteadyClock } from '../src/motion.js';
+import { rotate, conjugate } from '../src/quat.js';
 
 const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${a} vs ${b}`));
 
+const upAt = (...angles) => rotate(conjugate(fromAngles(...angles)), [0, 0, 1]);
+
 test('up is out of the screen when flat, toward the top edge when upright', () => {
-  near(upFromOrientation(0, 0), [0, 0, 1]);
-  near(upFromOrientation(90, 0), [0, 1, 0]);
-  near(upFromOrientation(0, 90), [-1, 0, 0]);
+  near(upAt(0, 0, 0), [0, 0, 1]);
+  near(upAt(200, 90, 0), [0, 1, 0]);
+  near(upAt(70, 0, 90), [-1, 0, 0]);
 });
 
-test('works out which axis convention the browser uses', () => {
-  const D = 180 / Math.PI;
-  const conventions = {
-    xyz: ([x, y, z]) => ({ alpha: x * D, beta: y * D, gamma: z * D }),
-    zxy: ([x, y, z]) => ({ alpha: z * D, beta: x * D, gamma: y * D }),
-  };
-  for (const [name, toRate] of Object.entries(conventions)) {
-    const finder = new AxisFinder();
-    for (const s of fakeSwing({ path: 3 })) finder.add(toRate(s.w), s.up, 1 / 60);
-    assert.equal(finder.name, name);
-    near(finder.map(toRate([1, 2, 3])), [1, 2, 3]);
-  }
+test('turning the phone clockwise on a table lowers alpha', () => {
+  near(rotate(fromAngles(90, 0, 0), [0, 1, 0]), [-1, 0, 0]);
 });
 
 test('the clock evens out jitter without drifting', () => {

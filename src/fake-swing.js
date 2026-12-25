@@ -2,7 +2,7 @@
 // Asking for face 6 and path 0 gives roughly that; trueAnswer() says exactly what came out.
 // The club turns in a tilted plane through address, the wrists roll the face open and shut again,
 // and the plane can be turned to send the club left or right.
-import { dot, cross, scale, add, unit, multiply, conjugate, fromAxis, rotate } from './quat.js';
+import { dot, cross, scale, add, unit, length, multiply, fromAxis, rotate } from './quat.js';
 
 const DEG = Math.PI / 180;
 const smooth = (k) => { const c = Math.max(0, Math.min(1, k)); return c * c * c * (10 - 15 * c + 6 * c * c); };
@@ -47,23 +47,21 @@ function build(options) {
   return { o, frame, target, right, q: (t) => pose(t - o.hold, o, frame) };
 }
 
+/** Samples for the swing reader. noise is orientation jitter in degrees. */
 export function fakeSwing(options = {}) {
   const { o, frame, q } = build(options);
   let seed = 1 + (o.seed ?? 0) * 7919;
   const rand = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647 - 0.5; };
-  const rateAt = (t) => {
-    const h = 2e-4;
-    const d = multiply(conjugate(q(t - h)), q(t + h));
-    const s = d[0] < 0 ? -1 : 1;
-    return scale([d[1], d[2], d[3]], (s * 2) / (2 * h));
-  };
+  // The generator works relative to address; samples need z up, as a phone reports it.
+  const axis = cross(frame.up, [0, 0, 1]);
+  const level = fromAxis(unit(axis), Math.acos(Math.max(-1, Math.min(1, frame.up[2]))));
   const out = [];
   const end = o.hold + o.back + o.down + 0.9;
   for (let i = 0; ; i++) {
     const t = (i + o.phase) / o.rate;
     if (t > end) break;
-    const w = rateAt(t).map((v) => v + rand() * o.noise);
-    out.push({ t: o.start + t, w, up: rotate(conjugate(q(t)), frame.up) });
+    const shake = [rand(), rand(), rand()].map((v) => v * o.noise * DEG);
+    out.push({ t: o.start + t, q: multiply(multiply(level, q(t)), fromAxis(unit(shake), length(shake))) });
   }
   return out;
 }

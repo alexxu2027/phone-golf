@@ -23,7 +23,17 @@ export const rotate = (q, v) => {
   return add(add(v, scale(t, q[0])), cross(u, t));
 };
 
-/** Turns q by body-frame rotation rate w (rad/s) for dt seconds. */
+/** The steady rotation rate (rad/s, in the body's own axes) that turns a into b in dt seconds. */
+export function rateBetween(a, b, dt) {
+  let d = multiply(conjugate(a), b);
+  if (d[0] < 0) d = scale4(d, -1);
+  const s = Math.hypot(d[1], d[2], d[3]);
+  if (s < 1e-9 || dt <= 0) return [0, 0, 0];
+  return scale([d[1], d[2], d[3]], (2 * Math.atan2(s, d[0])) / (s * dt));
+}
+const scale4 = (q, k) => q.map((v) => v * k);
+
+/** Turns q by body-axis rotation rate w (rad/s) for dt seconds. */
 export function advance(q, w, dt) {
   const angle = length(w) * dt;
   return angle < 1e-12 ? q : multiply(q, fromAxis(unit(w), angle));

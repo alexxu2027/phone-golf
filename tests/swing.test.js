@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SwingReader, addressFrame, learnNormal, toShot } from '../src/swing.js';
+import { advance } from '../src/quat.js';
 import { fakeSwing, trueAnswer } from '../src/fake-swing.js';
 
 function read(options = {}, change = (s) => s) {
@@ -39,7 +40,7 @@ test('at 60 readings a second with noise, it stays close to the true answer', ()
     for (let i = 0; i < 42; i++) {
       const o = { ...cases[i % cases.length], down };
       const truth = trueAnswer(o);
-      const { swing } = read({ ...o, phase: i / 42, noise: 0.05, seed: i });
+      const { swing } = read({ ...o, phase: i / 42, noise: 0.1, seed: i });
       assert.ok(swing, `missed: ${JSON.stringify(o)}`);
       assert.ok(Math.abs(swing.face - truth.face) < 2, `face ${swing.face} vs ${truth.face}`);
       assert.ok(Math.abs(swing.path - truth.path) < 1.5, `path ${swing.path} vs ${truth.path}`);
@@ -48,12 +49,21 @@ test('at 60 readings a second with noise, it stays close to the true answer', ()
   }
 });
 
-test('if the sensor axes turn out to be labelled differently, it starts over instead of guessing', () => {
-  const reader = new SwingReader();
-  for (const s of fakeSwing()) if (s.t < 1.6) reader.process(s);
-  assert.equal(reader.state, 'swinging');
-  assert.equal(reader.process({ t: 1.61, w: [0, 0, 0], up: [0, 1, 0], restart: true }), null);
-  assert.equal(reader.state, 'waiting');
+test('a waggle that goes straight into the swing still counts, and tempo starts at the takeaway', () => {
+  const waggle = fakeSwing({ length: 9, back: 0.35, down: 0.3, roll: 0 });
+  // The made-up waggle ends turned the other way, so play it forwards then backwards to come home.
+  const there = waggle.filter((x) => x.t < 1.5), back = [...there].reverse();
+  const samples = [];
+  for (const x of [...there, ...back.slice(0, 32)]) samples.push({ t: samples.length / 60, q: x.q });
+  for (const x of fakeSwing({ hold: 0.12 })) samples.push({ t: samples.length / 60, q: x.q });
+  const { events, swing } = read({}, () => samples);
+  assert.ok(swing, events.join(' '));
+  assert.equal(events.filter((e) => e === 'set').length, 1);
+  assert.ok(Math.abs(swing.backswing - 0.8) < 0.2, String(swing.backswing));
+});
+
+test('a slow roll of the wrists through the ball is not a swing', () => {
+  assert.equal(read({ length: 40, back: 1.5, down: 1.4, roll: 0 }).swing, null);
 });
 
 test('tempo is measured from the top of the swing', () => {
@@ -93,6 +103,17 @@ test('shots are judged against the player’s own normal swing', () => {
   assert.equal(toShot({ speed: 22, face: 12, path: 3 }, normal, 'normal').face, 2);
 });
 
-test('made-up swings report a proper up direction throughout', () => {
-  for (const s of fakeSwing({ face: 5, path: 5 })) assert.ok(Math.abs(Math.hypot(...s.up) - 1) < 1e-6);
+test('a sensor that hit its limit is flagged', () => {
+  const { swing } = read({}, (samples) => samples.map((x) => ({ ...x, clipped: x.t > 2.2 && x.t < 2.25 })));
+  assert.ok(swing.issues.includes('clipped'));
+});
+
+test('creeping slowly away from the ball before swinging is handled', () => {
+  const swing = fakeSwing({ hold: 1 });
+  const samples = swing.filter((x) => x.t < 1);
+  // One second turning at a speed between "still" and "swinging".
+  for (let i = 1; i <= 60; i++) samples.push({ t: 1 + i / 60, q: advance(swing[0].q, [0, 0, 0.95], i / 60) });
+  const from = samples.at(-1);
+  for (const x of swing.filter((y) => y.t > 1.25)) samples.push({ t: from.t + x.t - 1.25, q: x.q });
+  assert.doesNotThrow(() => read({}, () => samples));
 });

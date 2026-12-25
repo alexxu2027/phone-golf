@@ -1,8 +1,8 @@
 // Screens for swinging the phone: the safety note, the locked swing screen, and the swing test.
 import { el } from './dom.js';
 import { SwingReader } from './swing.js';
+import { rotate, conjugate, rateBetween, length } from './quat.js';
 import { LOG_COLUMNS } from './motion.js';
-import { length } from './quat.js';
 import * as sound from './sound.js';
 
 let lock = null, wantLock = false;
@@ -18,7 +18,7 @@ document.addEventListener('visibilitychange', () => { if (wantLock && document.v
 
 const randomFake = (hand) => ({
   hand, down: 0.27 * (0.95 + Math.random() * 0.12), back: 0.75 + Math.random() * 0.15,
-  face: (Math.random() - 0.5) * 12, path: (Math.random() - 0.5) * 6, noise: 0.04, seed: Math.floor(Math.random() * 1e5),
+  face: (Math.random() - 0.5) * 12, path: (Math.random() - 0.5) * 6, noise: 0.1, seed: Math.floor(Math.random() * 1e5),
 });
 
 const problem = (access) => (access === 'denied'
@@ -53,7 +53,7 @@ export function phoneSwing({ show, motion, access, hand, title, detail, onswing,
     el('div.gap'));
   show(page);
 
-  let measured = null, raisedFor = 0, previous = null;
+  let measured = null, raisedFor = 0, previous = null, lastPose = null;
   const check = setTimeout(() => {
     if (motion.live && access === 'granted') return;
     extra.replaceChildren(
@@ -75,7 +75,9 @@ export function phoneSwing({ show, motion, access, hand, title, detail, onswing,
     if (measured) {
       const dt = previous === null ? 0 : sample.t - previous;
       previous = sample.t;
-      const raised = sample.up && sample.up[1] > 0.25 && length(sample.w) < 1.5;
+      const topUp = rotate(conjugate(sample.q), [0, 0, 1])[1] > 0.25;
+      const raised = topUp && dt > 0 && length(rateBetween(lastPose, sample.q, dt)) < 1.5;
+      lastPose = sample.q;
       raisedFor = raised ? raisedFor + dt : 0;
       if (raisedFor > 0.35) leave(() => onswing(measured));
       return;
@@ -146,7 +148,7 @@ export function swingLab({ show, motion, access, players, back }) {
         // Wait for the follow-through, then keep the raw readings around the swing.
         setTimeout(() => {
           const end = swing.impactTime + 1;
-          logs.push({ index, swing, rows: motion.log.filter((r) => r[1] > swing.impactTime - swing.downswing - swing.backswing - 1.5 && r[1] < end) });
+          logs.push({ index, swing, rows: motion.log.filter((r) => r[2] > swing.impactTime - swing.downswing - swing.backswing - 1.5 && r[2] < end) });
           saveButton.disabled = false;
         }, 1100);
       }
@@ -156,10 +158,10 @@ export function swingLab({ show, motion, access, players, back }) {
   };
 
   async function saveLogs() {
-    const lines = ['# app=phone-golf', `# hand=${hand}`, `# axes=${motion.axes.name}`, `# device=${navigator.userAgent}`, '# rates are degrees/s, orientation degrees, acceleration m/s^2', `swing,${LOG_COLUMNS}`];
+    const lines = ['# app=phone-golf', `# hand=${hand}`, `# device=${navigator.userAgent}`, '# kind o: orientation in degrees. kind m: rotation rate in degrees/s, acceleration in m/s^2', `swing,${LOG_COLUMNS}`];
     for (const { index, swing, rows } of logs) {
       lines.push(`# swing ${index}: ${JSON.stringify(swing)}`);
-      for (const row of rows) lines.push([index, ...row.map((v) => (typeof v === 'number' ? Number(v.toFixed(5)) : ''))].join(','));
+      for (const row of rows) lines.push([index, ...row.map((v) => (typeof v === 'number' ? Number(v.toFixed(5)) : v ?? ''))].join(','));
     }
     const name = `phone-golf-swings-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.csv`;
     const file = new File([lines.join('\n')], name, { type: 'text/csv' });

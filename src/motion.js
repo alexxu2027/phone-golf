@@ -1,43 +1,13 @@
 // Turns the browser's motion events into samples for the swing reader.
-import { cross, scale, add, dot } from './quat.js';
+import { multiply, fromAxis } from './quat.js';
 import { fakeSwing } from './fake-swing.js';
 
 const DEG = Math.PI / 180;
+const GYRO_LIMIT = 1990; // degrees/s: typical phone gyroscopes stop at 2000
 
-/** Which way is up, in the phone's axes, from deviceorientation's beta and gamma (degrees). */
-export function upFromOrientation(beta, gamma) {
-  const b = beta * DEG, g = gamma * DEG;
-  return [-Math.cos(b) * Math.sin(g), Math.sin(b), Math.cos(b) * Math.cos(g)];
-}
-
-// Browsers disagree about which axis rotationRate.alpha, beta and gamma describe.
-const MAPPINGS = {
-  xyz: (r) => [r.alpha * DEG, r.beta * DEG, r.gamma * DEG],
-  zxy: (r) => [r.beta * DEG, r.gamma * DEG, r.alpha * DEG],
-};
-
-/** Works out the right mapping by checking which one explains how "up" moves as the phone turns. */
-export class AxisFinder {
-  constructor() {
-    this.error = { xyz: 0, zxy: 0 };
-    this.moved = 0;
-    this.name = 'xyz';
-  }
-
-  add(rate, up, dt) {
-    if (this.up) {
-      const change = add(up, scale(this.up, -1));
-      for (const [name, map] of Object.entries(MAPPINGS)) {
-        const miss = add(change, scale(cross(this.up, map(rate)), -dt));
-        this.error[name] += dot(miss, miss);
-      }
-      this.moved += dot(change, change);
-      if (this.moved > 0.002) this.name = this.error.zxy < this.error.xyz * 0.5 ? 'zxy' : this.error.xyz < this.error.zxy * 0.5 ? 'xyz' : this.name;
-    }
-    this.up = up;
-  }
-
-  map(rate) { return MAPPINGS[this.name](rate); }
+/** The phone's orientation as a quaternion (z up), from deviceorientation's angles in degrees. */
+export function fromAngles(alpha, beta, gamma) {
+  return multiply(multiply(fromAxis([0, 0, 1], alpha * DEG), fromAxis([1, 0, 0], beta * DEG)), fromAxis([0, 1, 0], gamma * DEG));
 }
 
 /** Evens out jittery event times: follows the average spacing, corrected gently toward the real clock. */
@@ -63,6 +33,7 @@ export class Motion {
     this.rate = 0;
     this.log = []; // the last few seconds of raw readings, for saving
     this.faking = false;
+    this.clipped = false;
     this.handleMotion = this.handleMotion.bind(this);
     this.handleOrientation = this.handleOrientation.bind(this);
   }
@@ -78,33 +49,35 @@ export class Motion {
       if ((await Promise.all(asks)).some((answer) => answer !== 'granted')) return 'denied';
     } catch { return 'denied'; }
     this.clock = new SteadyClock();
-    this.axes = new AxisFinder();
     window.addEventListener('deviceorientation', this.handleOrientation);
     window.addEventListener('devicemotion', this.handleMotion);
     this.started = true;
     return 'granted';
   }
 
+  /** Orientation is what the swing is read from. */
   handleOrientation(e) {
-    if (e.beta === null || e.gamma === null) return;
-    this.orientation = e;
-    this.up = upFromOrientation(e.beta, e.gamma);
-  }
-
-  handleMotion(e) {
-    const r = e.rotationRate;
-    if (!r || r.alpha === null || this.faking) return;
+    if (e.alpha === null || e.beta === null || e.gamma === null || this.faking) return;
     const before = this.clock.t;
     const t = this.clock.next(e.timeStamp / 1000);
-    const dt = before === undefined ? 0 : t - before;
+    if (before !== undefined && t > before) this.rate += (1 / (t - before) - this.rate) * 0.03;
     this.live = true;
-    if (dt > 0) this.rate += (1 / dt - this.rate) * 0.03;
-    const known = this.axes.name;
-    if (this.up && dt > 0) this.axes.add(r, this.up, dt);
-    const o = this.orientation, a = e.acceleration;
-    this.log.push([e.timeStamp / 1000, t, r.alpha, r.beta, r.gamma, o?.alpha, o?.beta, o?.gamma, a?.x, a?.y, a?.z]);
-    if (this.log.length > 800) this.log.splice(0, 200);
-    this.onsample?.({ t, w: this.axes.map(r), up: this.up ?? null, restart: this.axes.name !== known });
+    this.record(['o', e.timeStamp / 1000, t, e.alpha, e.beta, e.gamma]);
+    this.onsample?.({ t, q: fromAngles(e.alpha, e.beta, e.gamma), clipped: this.clipped });
+    this.clipped = false;
+  }
+
+  /** Rotation rate and acceleration are only used to spot a maxed-out sensor, and saved for tuning. */
+  handleMotion(e) {
+    const r = e.rotationRate, a = e.acceleration;
+    if (!r || r.alpha === null || this.faking) return;
+    if ([r.alpha, r.beta, r.gamma].some((v) => Math.abs(v) >= GYRO_LIMIT)) this.clipped = true;
+    this.record(['m', e.timeStamp / 1000, this.clock.t, r.alpha, r.beta, r.gamma, a?.x, a?.y, a?.z]);
+  }
+
+  record(row) {
+    this.log.push(row);
+    if (this.log.length > 1600) this.log.splice(0, 400);
   }
 
   /** Plays a made-up swing in real time, then brings the "phone" back up, as a player would. */
@@ -114,7 +87,7 @@ export class Motion {
     const began = performance.now() / 1000;
     const samples = fakeSwing({ ...options, start: began });
     const last = samples.at(-1).t;
-    for (let i = 1; i <= 60; i++) samples.push({ t: last + i / 60, w: [0, 0, 0], up: [0, 0.8, 0.6] });
+    for (let i = 1; i <= 60; i++) samples.push({ t: last + i / 60, q: fromAngles(0, 55, 0) });
     let i = 0;
     this.timer = setInterval(() => {
       const now = performance.now() / 1000;
@@ -129,4 +102,5 @@ export class Motion {
   }
 }
 
-export const LOG_COLUMNS = 'event_s,t_s,rate_alpha,rate_beta,rate_gamma,alpha,beta,gamma,acc_x,acc_y,acc_z';
+// Rows marked o hold orientation angles; rows marked m hold rotation rates, then acceleration.
+export const LOG_COLUMNS = 'kind,event_s,t_s,alpha,beta,gamma,acc_x,acc_y,acc_z';

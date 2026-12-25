@@ -4,22 +4,25 @@
 // how the phone is gripped doesn't matter as long as its top points down at the ball and the phone
 // leans out from the body like a club. "Impact" is the moment the phone comes back through the ball
 // position. Hand movement through space can't be measured, only rotation.
-import { dot, cross, scale, add, length, unit, lerp, rotate, advance } from './quat.js';
+import { dot, cross, scale, add, length, unit, lerp, multiply, conjugate, rotate, rateBetween, advance } from './quat.js';
 
 const DEG = Math.PI / 180;
 const SHAFT = [0, 1, 0]; // the phone's long axis, toward its top edge
+const TAKEAWAY = 4; // degrees from address that count as having left the ball
 
+// Chosen using 42 real strokes from a golfer's wrist sensor; see docs/testing.md.
 export const SETTINGS = {
-  stillSpeed: 0.45, // rad/s: slower than this counts as holding still
-  holdTime: 0.7, // seconds of stillness before "set"
+  stillSpeed: 0.7, // rad/s: slower than this counts as holding still
+  holdTime: 0.4, // seconds of stillness before "set"
   startSpeed: 1.2, // rad/s: faster than this starts the swing
   minBackswing: 25, // degrees the club must travel back
   minImpactSpeed: 3, // rad/s through the ball; slower is a waggle
-  maxDuration: 6,
+  waggleReturn: 15, // degrees: a waggle that comes back this close to address keeps you set
+  waggleSettle: 0.05, // seconds of stillness that end a waggle
   giveUp: 0.7, // stillness that ends an unfinished swing; a pause at the top is shorter than this
+  maxDuration: 6,
   settle: 0.12, // seconds of follow-through to collect before measuring
   gap: 0.08, // a hole in the data longer than this makes the swing unreliable
-  clip: 1990 * DEG, // typical phone gyroscope limit per axis
 };
 
 /**
@@ -38,8 +41,11 @@ export function addressFrame(up, hand) {
 }
 
 /**
- * samples: { t seconds, w [x,y,z] rad/s in phone axes, up [x,y,z] in phone axes or null,
- *   restart: true when earlier readings can't be trusted }
+ * samples: { t seconds, q [w,x,y,z] phone orientation with z up, clipped: true if a sensor hit its limit }
+ *
+ * Only orientation is used, never the phone's rotation-rate readings: devices disagree about whether a
+ * rate describes an instant or the interval before it, and guessing wrong costs about 10 degrees at impact.
+ *
  * process() returns null or an event: { type: 'set' | 'unset' | 'start' | 'impact' | 'waggle' | 'swing', ... }
  */
 export class SwingReader {
@@ -54,133 +60,149 @@ export class SwingReader {
     this.hint = 'Get into your setup and hold still.';
     this.recent = [];
     this.stillSince = null;
+    this.lastStill = null;
     this.speed = 0;
   }
 
-  process(sample) {
-    if (sample.restart && this.state !== 'done') this.reset(); // earlier readings used the wrong axes
+  process({ t, q, clipped = false }) {
     const { s } = this;
     const last = this.recent.at(-1);
-    if (last && sample.t <= last.t) return null;
+    if (last && t <= last.t) return null;
+    const dt = last ? t - last.t : 0;
+    const now = { t, q, clipped, w: last ? rateBetween(last.q, q, dt) : [0, 0, 0] };
     // Smooth over about 50 ms so one noisy reading doesn't count as movement.
-    const dt = last ? sample.t - last.t : 0.0167;
-    this.speed += (length(sample.w) - this.speed) * Math.min(1, dt / 0.05);
-    this.recent.push(sample);
-    if (this.state !== 'swinging') while (this.recent[0].t < sample.t - 0.6) this.recent.shift();
+    this.speed += (length(now.w) - this.speed) * Math.min(1, dt / 0.05);
+    now.speed = this.speed;
+    this.recent.push(now);
+    // Keep the last still moment: someone can creep away from the ball for a while before really swinging.
+    if (this.state !== 'swinging') while (this.recent[0].t < t - 0.6 && !(this.state === 'set' && this.recent[0] === this.lastStill)) this.recent.shift();
     const still = this.speed < s.stillSpeed;
+    if (this.state === 'swinging') return this.follow(now, still);
+    if (this.state === 'done') return null; // call reset() for another swing
 
-    if (this.state === 'waiting' || this.state === 'set') {
-      if (still) {
-        this.stillSince ??= sample.t;
-        this.lastStill = sample.t;
-        const frame = sample.up && addressFrame(sample.up, this.hand);
-        if (!frame || frame.error) {
-          this.hint = frame?.error ?? 'Waiting for the motion sensors.';
-          this.stillSince = null;
-          if (this.state === 'set') { this.state = 'waiting'; return { type: 'unset' }; }
-          return null;
-        }
-        if (this.state === 'waiting') {
-          this.hint = 'Hold still.';
-          if (sample.t - this.stillSince >= s.holdTime) { this.state = 'set'; this.hint = 'Swing when ready.'; return { type: 'set' }; }
-        }
-        return null;
-      }
+    if (!still) {
       this.stillSince = null;
-      if (this.state === 'waiting') { this.hint = 'Hold still.'; return null; }
-      return this.speed >= s.startSpeed ? this.begin() : null;
+      if (this.state === 'set') return this.speed >= s.startSpeed ? this.begin() : null;
+      this.hint = 'Hold still.';
+      return null;
     }
-    if (this.state === 'swinging') return this.follow(sample, still);
-    return null; // done: call reset() for another swing
+    const frame = addressFrame(upIn(q), this.hand);
+    if (frame.error) {
+      this.hint = frame.error;
+      this.stillSince = null;
+      if (this.state !== 'set') return null;
+      this.state = 'waiting';
+      return { type: 'unset' };
+    }
+    this.stillSince ??= t;
+    this.stillFrom = this.stillSince;
+    this.lastStill = now;
+    if (this.state === 'waiting') {
+      this.hint = 'Hold still.';
+      if (t - this.stillSince >= s.holdTime) { this.state = 'set'; this.hint = 'Swing when ready.'; return { type: 'set' }; }
+    }
+    return null;
   }
 
   begin() {
-    // Address is the average of the last still moment, before the smoothing noticed movement.
-    const hold = this.recent.filter((r) => r.up && r.t <= this.lastStill - 0.05);
-    const pool = hold.length ? hold : this.recent.filter((r) => r.up).slice(0, 1);
-    const up = pool.reduce((sum, r) => add(sum, r.up), [0, 0, 0]);
-    this.frame = addressFrame(up, this.hand);
-    if (this.frame.error) { this.reset(); return { type: 'waggle' }; }
-    const from = Math.max(0, this.recent.findIndex((r) => r.t >= this.lastStill - 0.05));
-    this.swing = this.recent.slice(from);
-    this.track = [{ t: this.swing[0].t, q: [1, 0, 0, 0], w: this.swing[0].w }];
+    // "Still" allows a little drift, so walk back to the quietest moment before the takeaway.
+    let i = this.recent.indexOf(this.lastStill);
+    while (i > 0 && this.recent[i - 1].t >= this.stillFrom && this.recent[i - 1].speed <= this.recent[i].speed) i--;
+    this.home = this.recent[i].q;
+    this.frame = addressFrame(upIn(this.home), this.hand);
+    this.track = [];
     this.back = 0;
     this.hit = null;
     this.stillSince = null;
     this.state = 'swinging';
-    for (const r of this.swing.slice(1)) this.step(r);
+    for (const r of this.recent) if (r.t >= this.recent[i].t) this.step(r);
     return { type: 'start' };
   }
 
-  /** Adds one reading to the tracked rotation. Returns true when the club comes through the ball. */
-  step(r) {
+  /** Adds a reading, turned to be relative to address. Returns true when the club comes through the ball. */
+  step({ t, q, w, clipped }) {
     const prev = this.track.at(-1);
-    const q = integrate(prev.q, prev.w, r.w, r.t - prev.t);
-    const now = { t: r.t, q, w: r.w };
+    const now = { t, clipped, w, q: multiply(conjugate(this.home), q) };
+    now.shaft = rotate(now.q, SHAFT);
     this.track.push(now);
-    const shaft = rotate(q, SHAFT);
-    this.back = Math.max(this.back, Math.acos(Math.max(-1, Math.min(1, dot(shaft, SHAFT)))) / DEG);
-    const before = dot(rotate(prev.q, SHAFT), this.frame.target), after = dot(shaft, this.frame.target);
-    return !this.hit && before < 0 && after >= 0 && dot(shaft, this.frame.up) < 0 && this.back >= this.s.minBackswing
-      && length(r.w) >= this.s.minImpactSpeed;
+    this.away = Math.acos(Math.max(-1, Math.min(1, dot(now.shaft, SHAFT)))) / DEG;
+    now.away = this.away;
+    this.back = Math.max(this.back, this.away);
+    const { target, up } = this.frame;
+    return !this.hit && prev && dot(prev.shaft, target) < 0 && dot(now.shaft, target) >= 0 && dot(now.shaft, up) < 0
+      && this.back >= this.s.minBackswing && length(cross(w, SHAFT)) >= this.s.minImpactSpeed;
   }
 
-  follow(sample, still) {
+  follow(now, still) {
     const { s } = this;
-    if (this.step(sample)) {
+    if (this.step(now)) {
       this.hit = this.track.length - 1;
-      return { type: 'impact', speed: length(sample.w) };
+      return { type: 'impact', speed: length(cross(now.w, SHAFT)) };
     }
     if (this.hit) {
-      if (sample.t - this.track[this.hit].t < s.settle) return null;
+      if (now.t - this.track[this.hit].t < s.settle) return null;
       this.state = 'done';
       return { type: 'swing', swing: measure(this.track, this.hit, this.frame, s) };
     }
-    this.stillSince = still ? this.stillSince ?? sample.t : null;
-    if ((still && sample.t - this.stillSince > s.giveUp) || sample.t - this.track[0].t > s.maxDuration) {
+    this.stillSince = still ? this.stillSince ?? now.t : null;
+    const stillFor = still ? now.t - this.stillSince : 0;
+    if (this.back < s.minBackswing && this.away < s.waggleReturn && stillFor >= s.waggleSettle) {
+      // A waggle that came back to the ball. Golfers often go straight from one into the swing,
+      // so stay set, from the new position.
+      const frame = addressFrame(upIn(now.q), this.hand);
+      if (!frame.error) {
+        this.state = 'set';
+        this.lastStill = this.recent.at(-1);
+        this.stillFrom = this.stillSince;
+        return { type: 'waggle' };
+      }
+    }
+    if (stillFor > s.giveUp || now.t - this.track[0].t > s.maxDuration) {
       this.reset();
-      return { type: 'waggle' };
+      return { type: 'waggle', reset: true };
     }
     return null;
   }
 }
 
-/** Integrates rotation between two readings, blending the rate and taking small steps. */
-function integrate(q, w0, w1, dt, steps = 8) {
-  for (let i = 0; i < steps; i++) q = advance(q, lerp(w0, w1, (i + 0.5) / steps), dt / steps);
-  return q;
-}
+const upIn = (q) => rotate(conjugate(q), [0, 0, 1]);
 
 /** Everything about the swing at the instant the club passes the ball. Angles in degrees, + is right of target. */
 function measure(track, hit, frame, s) {
   const a = track[hit - 1], b = track[hit];
   const dt = b.t - a.t;
-  const behind = (k) => dot(rotate(integrate(a.q, a.w, lerp(a.w, b.w, k), dt * k), SHAFT), frame.target);
+  const between = rateBetween(a.q, b.q, dt);
+  const poseAt = (k) => advance(a.q, between, dt * k);
   let lo = 0, hi = 1;
-  for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (behind(mid) < 0) lo = mid; else hi = mid; }
+  for (let i = 0; i < 20; i++) { const mid = (lo + hi) / 2; if (dot(rotate(poseAt(mid), SHAFT), frame.target) < 0) lo = mid; else hi = mid; }
   const k = (lo + hi) / 2;
-  const w = lerp(a.w, b.w, k);
-  const q = integrate(a.q, a.w, w, dt * k);
+  const q = poseAt(k);
+  // Each reading's rate is the average over the interval before it, so blend with the nearer neighbour.
+  const after = track[hit + 1] ?? b;
+  const w = k < 0.5 ? lerp(a.w, b.w, k + 0.5) : lerp(b.w, after.w, k - 0.5);
 
-  const faceDir = rotate(q, frame.target);
   const world = rotate(q, w);
   const head = cross(world, rotate(q, SHAFT));
   const flat = (v) => Math.atan2(dot(v, frame.right), dot(v, frame.target)) / DEG;
 
   // The top is where rotation about the swing's own axis last changes direction before impact.
   const axis = unit(world);
+  const turning = (i) => dot(rotate(track[i].q, track[i].w), axis);
   let top = hit - 1;
-  while (top > 0 && dot(rotate(track[top].q, track[top].w), axis) > 0) top--;
-  const impactTime = a.t + dt * k;
-  const backswing = track[top].t - track[0].t, downswing = impactTime - track[top].t;
+  while (top > 0 && turning(top) > 0) top--;
+  // The takeaway is when the club last left the ball, so a waggle or forward press isn't counted.
+  let start = top;
+  while (start > 0 && track[start].away > TAKEAWAY) start--;
 
+  const impactTime = a.t + dt * k;
+  const backswing = track[top].t - track[start].t, downswing = impactTime - track[top].t;
   const issues = [];
-  for (let i = 1; i < track.length; i++) if (track[i].t - track[i - 1].t > s.gap) { issues.push('gap'); break; }
-  if (track.some((r) => r.w.some((v) => Math.abs(v) >= s.clip))) issues.push('clipped');
+  for (let i = start + 1; i < track.length; i++) if (track[i].t - track[i - 1].t > s.gap) { issues.push('gap'); break; }
+  if (track.some((r) => r.clipped)) issues.push('clipped');
 
   return {
     speed: length(head), // clubhead turning speed through the ball, rad/s; twist is left out
-    face: flat(faceDir),
+    face: flat(rotate(q, frame.target)),
     path: flat(head),
     twist: dot(w, SHAFT) / DEG, // how fast the face is turning over, degrees/s
     backswing, downswing,
